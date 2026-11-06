@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14284b">
+<title>Tidelight</title>
+<meta name="description" content="A card game set in a harbor at night. Match the color or the number and play every card in your hand. Free to play in your browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;700&family=Young+Serif&display=swap">
+<link rel="stylesheet" href="./style.css">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+</head>
+<body>
+
+<!-- 絵札と色の図柄 -->
+<svg class="sprite" aria-hidden="true" width="0" height="0">
+  <symbol id="s-tide" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M3 52c3-16 13-33 31-36 13-2 25 6 26 18 0 7-5 12-11 12-5 0-9-4-9-8 0-3 2-5 5-5-1 3 0 6 3 6s5-3 4-7c-1-6-8-10-15-8-11 2-17 15-16 28H3z"/>
+    <path fill="currentColor" d="M3 56h58v5H3z"/>
+  </symbol>
+  <symbol id="s-lamp" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M25 4h14v3h-5v3h7v5H23v-5h7V7h-5z"/>
+    <path fill="currentColor" fill-rule="evenodd" d="M23 18h18c6 6 9 12 9 18s-3 12-9 18H23c-6-6-9-12-9-18s3-12 9-18zm2 5c-4 4-6 9-6 13s2 9 6 13h14c4-4 6-9 6-13s-2-9-6-13H25z"/>
+    <path fill="currentColor" d="M32 26c5 5 7 9 7 12a7 7 0 0 1-14 0c0-3 2-7 7-12z"/>
+    <path fill="currentColor" d="M25 56h14v4H25z"/>
+  </symbol>
+  <symbol id="s-reed" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M31 61C30 42 28 24 22 6c8 15 13 33 13 55h-4z"/>
+    <path fill="currentColor" d="M36 61c0-16 5-30 19-43-8 14-13 28-14 43h-5z"/>
+    <path fill="currentColor" d="M27 61c-1-11-6-20-19-29 10 3 22 13 24 29h-5z"/>
+    <path fill="currentColor" d="M42 4c5 4 6 12 1 17-4-4-5-12-1-17z"/>
+  </symbol>
+  <symbol id="s-shell" viewBox="0 0 64 64">
+    <path fill="currentColor" fill-rule="evenodd" d="M32 6c15 0 27 11 27 24 0 7-3 13-8 18H13C8 43 5 37 5 30 5 17 17 6 32 6zm-1.5 6v30h3V12h-3zm-11 3-3 1 9 26h3l-9-27zm25 0-9 27h3l9-26-3-1zM9.700 26l-2 2 13 14h3.500L9.700 26zm44.600 0L39.800 42h3.500l13-14-2-2z"/>
+    <path fill="currentColor" d="M23 50h18l3 9H20z"/>
+  </symbol>
+  <symbol id="s-calm" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M43 5a17 17 0 1 0 15 25A19 19 0 0 1 43 5z"/>
+    <path fill="currentColor" d="M5 40h54v4H5zM12 49h40v4H12zM20 58h24v4H20z"/>
+  </symbol>
+  <symbol id="s-turnback" viewBox="0 0 64 64">
+    <path fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" d="M12 25C16 14 25 9 34 10c8 1 13 5 16 10"/>
+    <path fill="currentColor" d="M56 9l1 17-16-3z"/>
+    <path fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" d="M52 39c-4 11-13 16-22 15-8-1-13-5-16-10"/>
+    <path fill="currentColor" d="M8 55L7 38l16 3z"/>
+  </symbol>
+  <symbol id="s-surge" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M3 60C5 34 18 7 41 4c-5 5-7 10-6 15 3-3 8-4 13-2-6 3-8 8-7 13 3 12 13 18 20 20v10H3z"/>
+    <circle fill="currentColor" cx="53" cy="10" r="3"/><circle fill="currentColor" cx="58" cy="22" r="2"/>
+  </symbol>
+  <symbol id="s-compass" viewBox="0 0 64 64">
+    <path fill="currentColor" fill-rule="evenodd" d="M32 3a29 29 0 1 1 0 58 29 29 0 0 1 0-58zm0 6a23 23 0 1 0 0 46 23 23 0 0 0 0-46z"/>
+    <path fill="currentColor" d="M47 17 36 36l-19 11 11-19z"/>
+  </symbol>
+  <symbol id="s-maelstrom" viewBox="0 0 64 64">
+    <path fill="none" stroke="currentColor" stroke-width="5.500" stroke-linecap="round" d="M33 33c2-3-2-6-5-4-5 3-3 11 3 12 9 2 15-7 12-15-4-10-17-13-25-6C8 29 9 44 19 51c12 8 30 4 37-9"/>
+  </symbol>
+  <symbol id="s-mirage" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M30 4v21H12zM34 8l14 17H34zM8 28h48l-7 6H15z"/>
+    <path fill="currentColor" opacity=".55" d="M15 38h6v3h-6zM25 38h6v3h-6zM35 38h6v3h-6zM45 38h4v3h-4zM21 45h6v3h-6zM31 45h6v3h-6zM41 45h3v3h-3zM29 52h6v3h-6zM31 58h3v3h-3z"/>
+  </symbol>
+  <symbol id="s-breakwater" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M4 40h17v10H4zM24 40h17v10H24zM44 40h16v10H44zM4 53h8v9H4zM15 53h17v9H15zM35 53h17v9H35zM55 53h5v9h-5z"/>
+    <path fill="currentColor" d="M5 36C10 18 22 6 36 8c-4 4-5 8-4 12 3-2 8-3 12-1-5 3-6 9-3 17z"/>
+  </symbol>
+  <symbol id="s-crosscurrent" viewBox="0 0 64 64">
+    <path fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" d="M5 22c9-9 18-9 27 0s18 9 27 0"/>
+    <path fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" d="M5 42c9 9 18 9 27 0s18-9 27 0"/>
+    <path fill="currentColor" d="M29 4h6v8h-6zM29 52h6v8h-6z"/>
+  </symbol>
+  <symbol id="s-pilot" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M3 46h36l-6 10H9zM19 18h4v26h-4zM23 18l14 8-14 8z"/>
+    <path fill="currentColor" d="M42 36h19l-4 8H46zM50 22h3v13h-3zM53 22l8 5-8 5z"/>
+    <path fill="currentColor" d="M3 60h58v3H3z"/>
+  </symbol>
+  <symbol id="s-tailwind" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M30 5c14 8 22 21 22 37H30zM26 12v30H10c0-12 6-22 16-30zM6 46h52l-8 12H14z"/>
+    <path fill="none" stroke="currentColor" stroke-width="3.500" stroke-linecap="round" d="M2 14h12M1 24h7"/>
+  </symbol>
+  <symbol id="s-bore" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M3 61V40C14 38 19 22 22 8l5 6 4-9 5 8 6-7 3 9 8-4-3 10 8 1-6 7c-5-1-9 1-11 5 4 10 12 16 21 18v9z"/>
+  </symbol>
+  <symbol id="s-tempest" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M18 34a11 11 0 0 1-1-22 16 16 0 0 1 30-1 11.500 11.500 0 0 1 0 23z"/>
+    <path fill="currentColor" d="M36 30h12l-8 11h7L29 62l5-15h-8z"/>
+    <path fill="none" stroke="currentColor" stroke-width="3.500" stroke-linecap="round" d="M14 41l-4 10M23 41l-6 16M55 41l-4 10"/>
+  </symbol>
+  <symbol id="s-strand" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M3 61l10-19 8-5 8 8 9-4 11 9 12 11z"/>
+    <path fill="currentColor" d="M17 31l31-11-4 12-22 8zM29 8l3 15-4 1-3-15zM33 7l13 6-11 7z"/>
+  </symbol>
+  <symbol id="s-mooring" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M21 6h22v7h-4v37h6v9H19v-9h6V13h-4z"/>
+    <path fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" d="M16 27c6 6 26 6 32 0M16 36c6 6 26 6 32 0M48 31c5 1 9-1 13-5"/>
+  </symbol>
+  <symbol id="s-rebound" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M50 4h10v56H50z"/>
+    <path fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" d="M5 14c17 0 33 6 39 18-6 12-16 18-27 19"/>
+    <path fill="currentColor" d="M3 51l17-9-1 18z"/>
+  </symbol>
+  <symbol id="s-phantom" viewBox="0 0 64 64">
+    <path fill="currentColor" fill-rule="evenodd" d="M4 24h24v5l3 3v6l-3 3v5H4zm7 7v9h10v-9z"/>
+    <path fill="currentColor" d="M9 13h4v9H9zM18 8h5v14h-5z"/>
+    <path fill="currentColor" opacity=".55" d="M31 32l29-19v44L31 38z"/>
+    <path fill="currentColor" d="M42 28l3 6 6 1-5 4 1 7-5-3-6 3 1-7-4-4 6-1z"/>
+  </symbol>
+  <symbol id="s-spirit" viewBox="0 0 64 64">
+    <path fill="currentColor" d="M3 9c18 4 40 4 58 0l-3 9H6zM9 23h46v6H9zM15 29h7v31h-7zM42 29h7v31h-7zM29 18h6v6h-6z"/>
+  </symbol>
+</svg>
+
+<!-- 夜の港の背景。灯りの映り込みは場の色に合わせて変わる -->
+<svg class="scene" aria-hidden="true" preserveAspectRatio="xMidYMax slice" viewBox="0 0 1200 800">
+  <rect class="sea-0" y="430" width="1200" height="370"/>
+  <path class="land" d="M0 430V388l70-8 34-30 40 28 90 6 58-18 90 30h250l120-20 60 14 86-34 90 40 92-8 120 14v28z"/>
+  <path class="sea-1" d="M0 560c120-22 220 18 340 0s240-26 380-4 300 18 480-6v250H0z"/>
+  <path class="sea-2" d="M0 660c140 20 260-28 410-10s240 30 390 8 260-16 400 4v138H0z"/>
+  <g class="reflection">
+    <rect x="570" y="440" width="60" height="7"/>
+    <rect x="552" y="462" width="96" height="9"/>
+    <rect x="580" y="486" width="40" height="7"/>
+    <rect x="534" y="510" width="132" height="11"/>
+    <rect x="566" y="538" width="68" height="9"/>
+    <rect x="510" y="566" width="180" height="13"/>
+    <rect x="556" y="598" width="88" height="10"/>
+    <rect x="480" y="630" width="240" height="15"/>
+    <rect x="540" y="668" width="120" height="12"/>
+    <rect x="450" y="704" width="300" height="17"/>
+    <rect x="520" y="746" width="160" height="14"/>
+  </g>
+</svg>
+
+<main id="home" class="screen" hidden>
+  <svg class="home-lamp" aria-hidden="true"><use href="#s-lamp"/></svg>
+  <header class="home-title">
+    <h1>Tidelight</h1>
+    <p>Match the color or the number. <br>Play every card in your hand.</p>
+  </header>
+
+  <div class="home-panel">
+    <label class="field">
+      <span>Your name</span>
+      <input id="nameInput" type="text" maxlength="12" autocomplete="nickname" placeholder="Sailor">
+    </label>
+
+    <section aria-labelledby="soloHeading">
+      <h2 id="soloHeading">Play against the CPU</h2>
+      <fieldset class="choice">
+        <legend>Opponents</legend>
+        <div class="choice-row" id="cpuCount"></div>
+      </fieldset>
+      <fieldset class="choice">
+        <legend>Difficulty</legend>
+        <div class="choice-row" id="difficulty"></div>
+      </fieldset>
+      <button id="soloBtn" class="primary" type="button">Start game</button>
+    </section>
+
+    <section aria-labelledby="friendsHeading" data-online-only>
+      <h2 id="friendsHeading">Play with friends</h2>
+      <button id="createBtn" type="button">Create a room</button>
+      <div class="join-row">
+        <label class="field">
+          <span>Room code</span>
+          <input id="codeInput" type="text" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE">
+        </label>
+        <button id="joinBtn" type="button">Join room</button>
+      </div>
+    </section>
+
+    <p id="homeNotice" class="notice" role="alert" hidden></p>
+    <button class="text-btn" data-open-rules type="button">How to play</button>
+  </div>
+</main>
+
+<main id="lobby" class="screen" hidden>
+  <div class="lobby-sheet">
+    <h1 data-online-only>Room <span id="lobbyCode" class="code"></span></h1>
+    <h1 data-local-only>Set up the next game</h1>
+    <p class="lobby-share" data-online-only>
+      <span>Send the code or invite link so friends can join.</span>
+      <button id="copyLinkBtn" type="button">Copy invite link</button>
+    </p>
+    <ol id="seatList" class="seat-list"></ol>
+
+    <div id="hostControls" class="host-controls">
+      <div class="host-row">
+        <span>Add a CPU</span>
+        <button data-add-cpu="easy" type="button">Easy</button>
+        <button data-add-cpu="normal" type="button">Normal</button>
+        <button data-add-cpu="hard" type="button">Hard</button>
+      </div>
+      <fieldset class="choice">
+        <legend>Points to win</legend>
+        <div class="choice-row" id="targetChoice"></div>
+      </fieldset>
+      <button id="startBtn" class="primary" type="button">Start game</button>
+    </div>
+    <p id="guestNote" class="notice-quiet" hidden>Waiting for the host to start the game.</p>
+    <p id="lobbyNotice" class="notice" role="alert" hidden></p>
+    <div class="lobby-foot">
+      <button class="text-btn" data-open-rules type="button">How to play</button>
+      <button class="text-btn" id="lobbyLeaveBtn" type="button">Back to start</button>
+    </div>
+  </div>
+</main>
+
+<main id="table" class="screen" hidden>
+  <div class="topbar">
+    <span id="roundLabel"></span>
+    <span id="turnTimer" class="turn-timer"></span>
+    <span class="topbar-gap"></span>
+    <button class="text-btn" id="stampToggle" type="button" aria-expanded="false" hidden>Say</button>
+    <button class="text-btn" id="logToggle" type="button" aria-expanded="false">Log</button>
+    <button class="text-btn" data-open-rules type="button">How to play</button>
+    <button class="text-btn" id="leaveBtn" type="button">Leave</button>
+  </div>
+  <div id="stampBar" class="stamp-bar" hidden></div>
+  <section id="opponents" class="opponents" aria-label="Other players"></section>
+
+  <section class="harbor" aria-label="Table">
+    <button id="deck" class="deck" type="button" aria-label="Draw from the deck">
+      <span class="card card-back"></span>
+      <span id="deckCount" class="deck-count"></span>
+    </button>
+    <div id="lantern" class="lantern">
+      <svg aria-hidden="true"><use id="lanternIcon" href="#s-tide"/></svg>
+      <span id="lanternLabel"></span>
+    </div>
+    <div id="discard" class="discard"></div>
+    <div id="pending" class="pending" hidden></div>
+  </section>
+
+  <p id="caption" class="caption" role="status" aria-live="polite"></p>
+
+  <section class="me" aria-label="Your hand">
+    <div id="awayBanner" class="away-banner" hidden>
+      <span>You timed out twice, so a CPU is playing for you.</span>
+      <button id="resumeBtn" type="button">Take back control</button>
+    </div>
+    <div class="me-bar">
+      <div id="meInfo" class="me-info"></div>
+      <div class="actions">
+        <button id="passBtn" type="button" hidden>Pass</button>
+        <button id="drawBtn" type="button" hidden></button>
+        <button id="playBtn" class="primary" type="button" hidden></button>
+      </div>
+    </div>
+    <div id="hand" class="hand"></div>
+  </section>
+
+  <aside id="logPanel" class="log-panel" aria-label="Game log">
+    <ol id="log"></ol>
+  </aside>
+</main>
+
+<dialog id="optionsDialog" class="sheet options">
+  <h2 id="optionsTitle"></h2>
+  <div id="optionsBody"></div>
+  <button id="optionsConfirm" class="primary" type="button">Play card</button>
+  <button id="optionsCancel" class="text-btn" type="button">Cancel</button>
+</dialog>
+
+<dialog id="resultDialog" class="sheet result">
+  <h2 id="resultTitle"></h2>
+  <p id="resultDetail"></p>
+  <table>
+    <thead><tr><th scope="col">Player</th><th scope="col">Cards left</th><th scope="col">Total</th></tr></thead>
+    <tbody id="resultRows"></tbody>
+  </table>
+  <p id="resultTimer" class="notice-quiet"></p>
+  <button id="resultBtn" class="primary" type="button"></button>
+</dialog>
+
+<dialog id="leaveDialog" class="sheet">
+  <h2>Leave this game?</h2>
+  <p>A CPU takes over your seat when you leave. You can't come back to this game.</p>
+  <div class="dialog-row">
+    <button id="leaveCancel" type="button">Keep playing</button>
+    <button id="leaveConfirm" class="primary" type="button">Leave game</button>
+  </div>
+</dialog>
+
+<dialog id="rulesDialog" class="sheet rules">
+  <h2 tabindex="-1" autofocus>How to play</h2>
+  <p>Everyone starts with 7 cards. On your turn, play a card that matches the <b>color or the number</b> on the table. If you can't, draw 1 card. You can play that card right away if it fits.</p>
+  <h3>Chains</h3>
+  <p>You can play matching numbers, or matching Calm, Turnback, or Surge cards, together even when their colors differ. Only the first card has to fit the table. The last card you pick sets the next color, and effects add up for each card.</p>
+  <h3>Special cards</h3>
+  <ul id="rulesCards" class="rules-cards"></ul>
+  <h3>Scoring</h3>
+  <p>The first player to empty their hand scores the points left in everyone else's hand. Number cards are worth their number, and special cards are worth the points listed above. Going out with a chain adds 20 points. If you go out on a draw attack, the other player draws before the points are counted.</p>
+  <p>The first player to reach the target score wins the game.</p>
+  <button id="rulesClose" class="primary" type="button">Close</button>
+</dialog>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>

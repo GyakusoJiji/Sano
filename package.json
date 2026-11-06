@@ -1,0 +1,19 @@
+{
+  "name": "tidelight",
+  "version": "0.1.0",
+  "description": "潮灯り (Tidelight): 色か数を合わせて札を出しきる、オリジナルのオンラインカードゲーム",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/main.js",
+    "dev": "node --watch server/main.js",
+    "test": "node --test \"test/*.test.js\"",
+    "build:fvtools": "node scripts/build-fvtools.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
