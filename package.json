@@ -1,7 +1,7 @@
 {
-  "name": "tidelight",
+  "name": "sano",
   "version": "0.1.0",
-  "description": "潮灯り (Tidelight): 色か数を合わせて札を出しきる、オリジナルのオンラインカードゲーム",
+  "description": "Sano: 色か数を合わせて札を出しきる、オリジナルのオンラインカードゲーム",
   "private": true,
   "type": "module",
   "engines": {

@@ -20,7 +20,7 @@ function suitCounts(cards) {
   return counts;
 }
 
-function bestSuit(cards, randInt, allowed = SUITS) {
+function bestSuit(cards, randInt, allowed) {
   const counts = suitCounts(cards);
   const max = Math.max(...allowed.map((s) => counts[s]));
   const best = allowed.filter((s) => counts[s] === max);
@@ -79,7 +79,7 @@ function seatAfter(view, steps = 1) {
 }
 
 function nextSuitAfter(view, option, rest, effect) {
-  if (SUIT_CHOOSING.has(effect)) return bestSuit(rest, () => 0);
+  if (SUIT_CHOOSING.has(effect)) return bestSuit(rest, () => 0, view.suits);
   if (effect === 'crosscurrent' && option.cards[0].suits) return bestSuit(rest, () => 0, option.cards[0].suits);
   if (option.as?.suit) return option.as.suit;
   return option.cards[option.cards.length - 1].suit ?? view.activeSuit;
@@ -142,7 +142,7 @@ function buildMove(view, option, difficulty, randInt) {
   const pair = option.cards[0].suits;
   const choosesSuit = SUIT_CHOOSING.has(effect) || (effect === 'crosscurrent' && playedRank(option) !== 'mirage');
   if (choosesSuit) {
-    const allowed = effect === 'crosscurrent' && pair ? pair : SUITS;
+    const allowed = effect === 'crosscurrent' && pair ? pair : view.suits;
     move.suit = difficulty === 'easy' ? allowed[randInt(allowed.length)] : bestSuit(rest, randInt, allowed);
   }
   if (TARGETING.has(effect)) move.target = chooseTarget(view, difficulty, randInt);

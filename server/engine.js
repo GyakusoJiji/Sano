@@ -1,32 +1,20 @@
-// 潮灯り (Tidelight) のルールエンジン。
+// Sano のルールエンジン。
 // ネットワークや時間に依存しない純粋なロジックだけを置き、サーバーとテストの両方から使う。
 import { randomInt as cryptoRandomInt } from './random.js';
+import {
+  ACTIONS, buildDeck, deckSuits, DEFAULT_RULESET, isRankInDeck, NUMBERS, suitsOfRank, SUITS, WILDS,
+} from './ruleset.js';
 
-export const SUITS = ['tide', 'lamp', 'reed', 'shell'];
-export const NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8];
-// 色のある効果札
-export const ACTIONS = ['calm', 'turnback', 'surge', 'pilot'];
-// 色を持たず、場の色に関係なく扱う札
-export const WILDS = [
-  'compass', 'maelstrom', 'mirage', 'breakwater', 'tailwind',
-  'bore', 'tempest', 'strand', 'mooring', 'rebound', 'phantom', 'spirit',
-];
+export {
+  ACTIONS, buildDeck, NUMBERS, SUITS, WILDS,
+};
 
 export const HAND_SIZE = 7;
-export const CHAIN_FINISH_BONUS = 20;
+export const CHAIN_FINISH_BONUS = DEFAULT_RULESET.scoring.chainBonus;
 export const STRAND_TURNS = 2;
 // 全員が出さずに引き続けても対局が終わるようにするための上限
 export const MAX_TURNS_PER_ROUND = 1000;
 
-const WILD_COUNTS = {
-  compass: 4, maelstrom: 4, mirage: 2, breakwater: 2, tailwind: 3,
-  bore: 3, tempest: 2, strand: 2, mooring: 3, rebound: 2, phantom: 2, spirit: 2,
-};
-const CARD_VALUES = {
-  calm: 10, turnback: 10, surge: 10, pilot: 10, crosscurrent: 20,
-  compass: 20, maelstrom: 30, mirage: 30, breakwater: 30, tailwind: 30,
-  bore: 30, tempest: 40, strand: 30, mooring: 20, rebound: 30, phantom: 50, spirit: 0,
-};
 const STACKING_ATTACKS = { surge: 2, maelstrom: 4 };
 const BORE_DRAW = 3;
 const TEMPEST_DRAW = 5;
@@ -55,38 +43,18 @@ export const isNumber = (rank) => typeof rank === 'number';
 // 連灯でまとめて出せる札か
 export const isChainable = (rank) => isNumber(rank) || CHAINABLE_ACTIONS.has(rank);
 
-export function buildDeck() {
-  const cards = [];
-  const add = (card) => cards.push({ id: cards.length, ...card });
-  for (const suit of SUITS) {
-    for (let copy = 0; copy < 2; copy++) {
-      for (const rank of NUMBERS) add({ suit, rank });
-      for (const rank of CHAINABLE_ACTIONS) add({ suit, rank });
-    }
-    add({ suit, rank: 'pilot' });
-  }
-  // 潮目は2色の組み合わせごとに1枚
-  SUITS.forEach((a, i) => {
-    for (const b of SUITS.slice(i + 1)) add({ suit: null, suits: [a, b], rank: 'crosscurrent' });
-  });
-  for (const [rank, count] of Object.entries(WILD_COUNTS)) {
-    for (let i = 0; i < count; i++) add({ suit: null, rank });
-  }
-  return cards;
-}
-
 export const DECK_SIZE = buildDeck().length;
 
-export function cardValue(card) {
-  return isNumber(card.rank) ? card.rank : CARD_VALUES[card.rank];
+export function cardValue(card, values = DEFAULT_RULESET.scoring.values) {
+  return isNumber(card.rank) ? card.rank : values[card.rank];
 }
 
 // 残り札の点数。船霊を持っていれば、数字札と幻灯以外の点数は数えない。
-export function handValue(hand) {
+export function handValue(hand, values = DEFAULT_RULESET.scoring.values) {
   const blessed = hand.some((c) => c.rank === 'spirit');
   return hand.reduce((sum, c) => {
     if (blessed && !isNumber(c.rank) && c.rank !== 'phantom') return sum;
-    return sum + cardValue(c);
+    return sum + cardValue(c, values);
   }, 0);
 }
 
@@ -98,13 +66,17 @@ function shuffle(cards, randInt) {
   return cards;
 }
 
-export function createGame({ playerCount, target = 200, randInt = cryptoRandomInt }) {
+export function createGame({
+  playerCount, ruleset = DEFAULT_RULESET, target = ruleset.scoring.target, randInt = cryptoRandomInt,
+}) {
   if (!Number.isInteger(playerCount) || playerCount < 2 || playerCount > 6) {
     throw new RuleError('bad_player_count', 'A game needs 2 to 6 players.');
   }
   const state = {
     playerCount,
     target,
+    ruleset,
+    suits: deckSuits(ruleset),
     randInt,
     scores: new Array(playerCount).fill(0),
     round: 0,
@@ -125,10 +97,17 @@ export function createGame({ playerCount, target = 200, randInt = cryptoRandomIn
 
 export function startRound(state) {
   state.round += 1;
-  state.deck = shuffle(buildDeck(), state.randInt);
+  state.deck = shuffle(buildDeck(state.ruleset), state.randInt);
   state.hands = Array.from({ length: state.playerCount }, () => state.deck.splice(0, HAND_SIZE));
   // 最初の場札は必ず数字札にする(開幕から効果が発動しないように)
-  const starterIndex = state.deck.findIndex((c) => isNumber(c.rank));
+  let starterIndex = state.deck.findIndex((c) => isNumber(c.rank));
+  if (starterIndex < 0) {
+    // 数字札が少なく、すべて配られたときは手札の1枚と山札の1枚を交換する
+    const holder = state.hands.find((hand) => hand.some((c) => isNumber(c.rank)));
+    const index = holder.findIndex((c) => isNumber(c.rank));
+    [holder[index], state.deck[0]] = [state.deck[0], holder[index]];
+    starterIndex = 0;
+  }
   const [starter] = state.deck.splice(starterIndex, 1);
   state.discard = [starter];
   state.activeSuit = starter.suit;
@@ -190,8 +169,10 @@ export function isPlayable(state, card) {
 // 幻灯が今の場で化けられる札の一覧。色のある札は、出せる色も返す。
 export function phantomOptions(state) {
   return PHANTOM_RANKS.flatMap((rank) => {
+    // 採用していない札には化けられない
+    if (!isRankInDeck(state.ruleset, rank)) return [];
     if (SUITED_RANKS.has(rank)) {
-      const suits = SUITS.filter((suit) => isPlayable(state, { suit, rank }));
+      const suits = suitsOfRank(state.ruleset, rank).filter((suit) => isPlayable(state, { suit, rank }));
       return suits.length ? [{ rank, suits }] : [];
     }
     return isPlayable(state, { suit: null, rank }) ? [{ rank, suits: null }] : [];
@@ -278,10 +259,19 @@ function settleArrival(state, events) {
 }
 
 function finishRound(state, winner, bonus, events, stalled = false) {
-  const values = state.hands.map((hand, seat) => (seat === winner ? 0 : handValue(hand)));
-  const points = values.reduce((a, b) => a + b, 0) + bonus;
+  const { scoring } = state.ruleset;
+  const values = state.hands.map((hand, seat) => (seat === winner ? 0 : handValue(hand, scoring.values)));
+  const points = Math.round(values.reduce((a, b) => a + b, 0) * scoring.winMultiplier) + bonus;
+  // 上がれなかった人は自分の残り札に応じて減点する(得点はマイナスにもなる)
+  const penalties = values.map((value) => Math.round(value * scoring.penaltyMultiplier));
+  penalties.forEach((penalty, seat) => { state.scores[seat] -= penalty; });
   state.scores[winner] += points;
-  const gameOver = state.scores[winner] >= state.target;
+  // 減点が加点より大きいと誰も終了点数に届かないので、同じ点数だけ下回った人が出ても終わる
+  const gameOver = state.scores[winner] >= state.target
+    || state.scores.some((score) => score <= -state.target);
+  // 対局の勝者は最高得点の人。同点なら、このラウンドで上がった人を優先する
+  const top = Math.max(...state.scores);
+  const gameWinner = state.scores[winner] === top ? winner : state.scores.indexOf(top);
   state.phase = gameOver ? 'gameOver' : 'roundEnd';
   state.drawnCardId = null;
   state.bonusPlay = false;
@@ -293,14 +283,16 @@ function finishRound(state, winner, bonus, events, stalled = false) {
     points,
     bonus,
     values,
+    penalties,
     stalled,
     blessed: state.hands.map((hand, seat) => seat !== winner && hand.some((c) => c.rank === 'spirit')),
     hands: state.hands.map((hand) => hand.map((c) => ({ ...c }))),
     scores: [...state.scores],
     gameOver,
+    gameWinner: gameOver ? gameWinner : null,
   };
   events.push({ type: 'roundEnd', seat: winner, points, bonus, stalled });
-  if (gameOver) events.push({ type: 'gameOver', seat: winner });
+  if (gameOver) events.push({ type: 'gameOver', seat: gameWinner });
 }
 
 function assertTurn(state, seat) {
@@ -312,34 +304,37 @@ function assertTurn(state, seat) {
 function resolvePlayed(state, first, options) {
   if (first.rank !== 'phantom') return first;
   const as = options.as;
-  if (as === null || typeof as !== 'object' || !PHANTOM_RANKS.includes(as.rank)) {
-    throw new RuleError('need_phantom_rank', 'Choose which card the Phantom becomes.');
+  if (as === null || typeof as !== 'object' || !PHANTOM_RANKS.includes(as.rank)
+    || !isRankInDeck(state.ruleset, as.rank)) {
+    throw new RuleError('need_phantom_rank', 'Choose which card it becomes.');
   }
   const virtual = { id: first.id, rank: as.rank, suit: null };
   if (SUITED_RANKS.has(as.rank)) {
-    if (!SUITS.includes(as.suit)) throw new RuleError('need_suit', 'Choose a color for the Phantom.');
+    if (!suitsOfRank(state.ruleset, as.rank).includes(as.suit)) {
+      throw new RuleError('need_suit', 'Choose a color for the card it becomes.');
+    }
     virtual.suit = as.suit;
   }
-  if (!isPlayable(state, virtual)) throw new RuleError('not_playable', "The Phantom can't become that card right now.");
+  if (!isPlayable(state, virtual)) throw new RuleError('not_playable', "It can't become that card right now.");
   return virtual;
 }
 
 // 色を選ぶ必要があれば、選べる色の一覧を返す
-function suitChoicesFor(first, played, effect) {
+function suitChoicesFor(state, first, played, effect) {
   if (effect === 'crosscurrent') {
     if (played.rank === 'mirage') return null; // 蜃気楼で写した潮目は色を変えない
-    return first.suits ?? SUITS;
+    return first.suits ?? state.suits;
   }
-  return SUIT_CHOOSING.has(effect) ? SUITS : null;
+  return SUIT_CHOOSING.has(effect) ? state.suits : null;
 }
 
 function validateCompanions(cards, effect) {
   const [first, ...others] = cards;
   if (others.length === 0) return;
   if (effect === 'pilot') {
-    if (others.length > 1) throw new RuleError('bad_escort', 'A Pilot can bring only one card.');
+    if (others.length > 1) throw new RuleError('bad_escort', 'This card can bring only one card.');
     if (!isChainable(others[0].rank)) {
-      throw new RuleError('bad_escort', 'A Pilot can bring a number card, Calm, Turnback, or Surge.');
+      throw new RuleError('bad_escort', "This card can't bring that card.");
     }
     return;
   }
@@ -362,11 +357,12 @@ function applyFlowOptions(state, options, addStep, events) {
 
 export function playCards(state, seat, cardIds, options = {}) {
   assertTurn(state, seat);
-  if (!Array.isArray(cardIds) || cardIds.length === 0 || cardIds.length > 12
+  const hand = state.hands[seat];
+  // 札構成によっては同じ数字が何十枚もあるので、上限は手札の枚数にする
+  if (!Array.isArray(cardIds) || cardIds.length === 0 || cardIds.length > hand.length
     || new Set(cardIds).size !== cardIds.length) {
     throw new RuleError('bad_cards', 'That card selection is not valid.');
   }
-  const hand = state.hands[seat];
   const cards = cardIds.map((id) => hand.find((c) => c.id === id));
   if (cards.some((c) => !c)) throw new RuleError('bad_cards', "That card isn't in your hand.");
 
@@ -381,7 +377,7 @@ export function playCards(state, seat, cardIds, options = {}) {
   validateCompanions(cards, effect);
   const escort = effect === 'pilot' ? (cards[1] ?? null) : null;
 
-  const suitChoices = suitChoicesFor(first, played, effect);
+  const suitChoices = suitChoicesFor(state, first, played, effect);
   if (suitChoices && !suitChoices.includes(options.suit)) {
     throw new RuleError('need_suit', 'Choose the next color.');
   }
@@ -514,7 +510,7 @@ export function playCards(state, seat, cardIds, options = {}) {
       const drawn = drawCards(state, victim, state.pendingDraw, events);
       events.push({ type: 'draw', seat: victim, count: drawn.length, forced: true });
     }
-    finishRound(state, seat, count >= 2 ? CHAIN_FINISH_BONUS : 0, events);
+    finishRound(state, seat, count >= 2 ? state.ruleset.scoring.chainBonus : 0, events);
     return events;
   }
 
@@ -588,6 +584,7 @@ export function viewFor(state, seat) {
     phase: state.phase,
     round: state.round,
     target: state.target,
+    suits: state.suits,
     you: seat,
     current: state.current,
     direction: state.direction,

@@ -2,7 +2,7 @@
 // WebSocket と同じ形で振る舞い、中で room.js をそのまま動かすので、画面側は通信先の違いを意識しない。
 import { RoomManager } from './room.js';
 
-const SAVE_KEY = 'tidelight.game.v1';
+const SAVE_KEY = 'sano.game.v1';
 
 function defaultStorage() {
   try {

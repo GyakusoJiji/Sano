@@ -5,7 +5,7 @@ const host = process.env.HOST ?? '0.0.0.0';
 
 const { server, close } = createApp();
 server.listen(port, host, () => {
-  console.log(`潮灯りサーバーを起動しました: http://localhost:${port}`);
+  console.log(`Sano サーバーを起動しました: http://localhost:${port}`);
 });
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

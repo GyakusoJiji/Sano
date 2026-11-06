@@ -1,0 +1,599 @@
+// テーマで変更できるルールと札構成が、山札・得点・CPU・部屋に正しく反映されることを確かめる。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createGame, drawForTurn, handValue, nextRound, passTurn, phantomOptions, playCards, viewFor, SUITS, NUMBERS,
+} from '../server/engine.js';
+import { chooseMove } from '../server/ai.js';
+import { RoomManager } from '../server/room.js';
+import {
+  buildDeck, COLORED_RANKS, deckSuits, DEFAULT_RULESET, isDefaultRuleset, LIMITS, SIMPLE_RULESET,
+  SPECIAL_RANKS, validateRuleset, WILDS,
+} from '../server/ruleset.js';
+
+const clone = () => structuredClone(DEFAULT_RULESET);
+const make = (change) => {
+  const ruleset = clone();
+  change(ruleset);
+  return ruleset;
+};
+const valid = (ruleset) => {
+  const result = validateRuleset(ruleset);
+  assert.deepEqual(result.errors, []);
+  return result.ruleset;
+};
+const seeded = (seed) => {
+  let x = seed;
+  return (n) => {
+    x = (x * 1664525 + 1013904223) % 4294967296;
+    return Math.floor((x / 4294967296) * n);
+  };
+};
+const card = (id, suit, rank) => ({ id, suit, rank });
+
+// 変更前の固定の組み立て方。既定のルールではこれと完全に同じ順序でなければならない
+function legacyDeck() {
+  const cards = [];
+  const add = (c) => cards.push({ id: cards.length, ...c });
+  for (const suit of SUITS) {
+    for (let copy = 0; copy < 2; copy++) {
+      for (const rank of NUMBERS) add({ suit, rank });
+      for (const rank of ['calm', 'turnback', 'surge']) add({ suit, rank });
+    }
+    add({ suit, rank: 'pilot' });
+  }
+  SUITS.forEach((a, i) => {
+    for (const b of SUITS.slice(i + 1)) add({ suit: null, suits: [a, b], rank: 'crosscurrent' });
+  });
+  const counts = {
+    compass: 4, maelstrom: 4, mirage: 2, breakwater: 2, tailwind: 3, bore: 3, tempest: 2, strand: 2, mooring: 3, rebound: 2, phantom: 2, spirit: 2,
+  };
+  for (const [rank, count] of Object.entries(counts)) {
+    for (let i = 0; i < count; i++) add({ suit: null, rank });
+  }
+  return cards;
+}
+
+function setHands(state, hands) {
+  state.hands = hands;
+  state.current = 0;
+}
+
+// CPU だけで対局を最後まで進める。止まったり例外が出たりすれば失敗する
+function playOut(ruleset, { playerCount, seed, difficulty = 'hard' }) {
+  const randInt = seeded(seed);
+  const { state } = createGame({ playerCount, ruleset, randInt });
+  let steps = 0;
+  while (state.phase !== 'gameOver') {
+    steps += 1;
+    assert.ok(steps < 200_000, '対局が終わらない');
+    if (state.phase === 'roundEnd') {
+      nextRound(state);
+      continue;
+    }
+    assert.ok(state.suits.includes(state.activeSuit), `場の色が不正: ${state.activeSuit}`);
+    const seat = state.current;
+    const move = chooseMove(viewFor(state, seat), difficulty, randInt);
+    if (move.type === 'draw') drawForTurn(state, seat);
+    else if (move.type === 'pass') passTurn(state, seat);
+    else playCards(state, seat, move.cardIds, move);
+  }
+  return state;
+}
+
+test('既定のルールは、変更前と同じ順序の129枚を作る', () => {
+  assert.deepEqual(buildDeck(), legacyDeck());
+  assert.equal(buildDeck(DEFAULT_RULESET).length, 129);
+  assert.equal(isDefaultRuleset(valid(clone())), true);
+});
+
+test('札の種類ごとの枚数と色数が山札に反映される', () => {
+  const deck = buildDeck(make((r) => {
+    r.cards.numbers.colors = 2;
+    r.cards.numbers.copies[3] = 5;
+    r.cards.numbers.copies[8] = 0;
+    r.cards.surge.colors = 1;
+    r.cards.surge.copies = 4;
+    r.cards.crosscurrent.colors = 3;
+    r.cards.crosscurrent.copies = 2;
+    r.cards.compass.copies = 7;
+  }));
+  const count = (test_) => deck.filter(test_).length;
+  assert.equal(count((c) => c.rank === 3), 10);
+  assert.equal(count((c) => c.rank === 8), 0);
+  assert.equal(count((c) => typeof c.rank === 'number' && !['tide', 'lamp'].includes(c.suit)), 0);
+  assert.deepEqual([...new Set(deck.filter((c) => c.rank === 'surge').map((c) => c.suit))], ['tide']);
+  assert.equal(count((c) => c.rank === 'surge'), 4);
+  assert.equal(count((c) => c.rank === 'crosscurrent'), 6); // 3色の組は3通り、各2枚
+  assert.equal(count((c) => c.rank === 'compass'), 7);
+  assert.equal(new Set(deck.map((c) => c.id)).size, deck.length);
+});
+
+test('採用しない札は山札に入らず、オンに戻すと枚数が戻る', () => {
+  const off = make((r) => {
+    for (const rank of SPECIAL_RANKS) r.cards[rank].enabled = false;
+  });
+  const deck = buildDeck(off);
+  assert.equal(deck.length, 64);
+  assert.ok(deck.every((c) => typeof c.rank === 'number'));
+  for (const rank of SPECIAL_RANKS) off.cards[rank].enabled = true;
+  assert.deepEqual(buildDeck(off), legacyDeck());
+});
+
+test('組み込みの Simple は基本の特殊札だけを使う', () => {
+  assert.deepEqual(valid(structuredClone(SIMPLE_RULESET)), SIMPLE_RULESET);
+  const ranks = new Set(buildDeck(SIMPLE_RULESET).map((c) => c.rank));
+  for (const rank of ['calm', 'turnback', 'surge', 'compass', 'maelstrom']) assert.ok(ranks.has(rank), rank);
+  for (const rank of ['pilot', 'crosscurrent', 'phantom', 'spirit']) assert.ok(!ranks.has(rank), rank);
+});
+
+test('validateRuleset は範囲の境界を正しく判定する', () => {
+  const ok = [
+    (r) => { r.scoring.target = LIMITS.target.min; },
+    (r) => { r.scoring.target = LIMITS.target.max; },
+    (r) => { r.scoring.winMultiplier = 0.5; },
+    (r) => { r.scoring.penaltyMultiplier = 5; },
+    (r) => { r.scoring.chainBonus = 0; },
+    (r) => { r.scoring.values.calm = 200; },
+    (r) => { r.cards.calm.colors = 1; },
+    (r) => { r.cards.crosscurrent.colors = 2; },
+    (r) => { r.cards.compass.copies = 0; },
+  ];
+  for (const change of ok) assert.deepEqual(validateRuleset(make(change)).errors, []);
+
+  const bad = [
+    (r) => { r.scoring.target = 9; },
+    (r) => { r.scoring.target = 10001; },
+    (r) => { r.scoring.target = '200'; },
+    (r) => { r.scoring.winMultiplier = 0; }, // 0倍は対局が終わらなくなる
+    (r) => { r.scoring.winMultiplier = 1.25; },
+    (r) => { r.scoring.penaltyMultiplier = -0.5; },
+    (r) => { r.scoring.penaltyMultiplier = NaN; },
+    (r) => { r.scoring.chainBonus = 501; },
+    (r) => { r.scoring.values.calm = 201; },
+    (r) => { r.scoring.values.calm = -1; },
+    (r) => { r.cards.calm.colors = 0; },
+    (r) => { r.cards.calm.colors = 5; },
+    (r) => { r.cards.crosscurrent.colors = 1; },
+    (r) => { r.cards.compass.copies = 9; },
+    (r) => { r.cards.compass.copies = 1.5; },
+    (r) => { r.cards.compass.enabled = 'yes'; },
+    (r) => { r.cards.numbers.copies[1] = NaN; },
+    (r) => { delete r.cards.compass; },
+    (r) => { delete r.scoring; },
+  ];
+  for (const change of bad) {
+    const result = validateRuleset(make(change));
+    assert.equal(result.ruleset, null, String(change));
+    assert.ok(result.errors.length > 0, String(change));
+  }
+  for (const raw of [null, undefined, 1, 'x', []]) assert.equal(validateRuleset(raw).ruleset, null);
+});
+
+test('山札の枚数と数字札の条件を検証し、余分な項目は取り除く', () => {
+  const noNumbers = make((r) => {
+    for (const n of NUMBERS) r.cards.numbers.copies[n] = 0;
+  });
+  assert.match(validateRuleset(noNumbers).errors[0].message, /number card/);
+
+  const tooFew = make((r) => {
+    for (const rank of SPECIAL_RANKS) r.cards[rank].enabled = false;
+    r.cards.numbers.colors = 1;
+    for (const n of NUMBERS) r.cards.numbers.copies[n] = 5; // 40枚で6人分に足りない
+  });
+  const result = validateRuleset(tooFew);
+  assert.equal(result.deckSize, 40);
+  assert.equal(result.ruleset, null);
+
+  const tooMany = make((r) => {
+    for (const n of NUMBERS) r.cards.numbers.copies[n] = 8;
+    for (const rank of COLORED_RANKS) r.cards[rank].copies = 8;
+    for (const rank of WILDS) r.cards[rank].copies = 8;
+  });
+  assert.ok(validateRuleset(tooMany).deckSize > LIMITS.deck.max);
+  assert.equal(validateRuleset(tooMany).ruleset, null);
+
+  const extra = make((r) => {
+    r.hack = true;
+    r.scoring.hack = true;
+    r.cards.calm.hack = true;
+  });
+  assert.deepEqual(valid(extra), DEFAULT_RULESET);
+});
+
+test('上がりの加点倍率・減点倍率・連続出しボーナスが得点に反映される', () => {
+  const ruleset = make((r) => {
+    r.scoring.winMultiplier = 1.5;
+    r.scoring.penaltyMultiplier = 0.5;
+    r.scoring.chainBonus = 7;
+    r.scoring.target = 1000;
+    r.scoring.values.compass = 25;
+  });
+  const { state } = createGame({ playerCount: 3, ruleset, randInt: seeded(1) });
+  setHands(state, [
+    [card(1000, 'tide', 3), card(1001, 'lamp', 3)],
+    [card(1002, null, 'compass')], // 25点
+    [card(1003, 'tide', 6)], // 6点
+  ]);
+  state.activeSuit = 'tide';
+  state.activeRank = 1;
+  playCards(state, 0, [1000, 1001]);
+  assert.equal(state.phase, 'roundEnd');
+  assert.deepEqual(state.result.values, [0, 25, 6]);
+  assert.deepEqual(state.result.penalties, [0, 13, 3]);
+  assert.equal(state.result.points, Math.round(31 * 1.5) + 7);
+  assert.deepEqual(state.scores, [54, -13, -3]); // 得点はマイナスにもなる
+});
+
+test('既定のルールでは減点はなく、得点は従来どおり', () => {
+  const { state } = createGame({ playerCount: 2, randInt: seeded(2) });
+  setHands(state, [[card(1000, 'tide', 3)], [card(1001, null, 'maelstrom')]]);
+  state.activeSuit = 'tide';
+  state.activeRank = 1;
+  playCards(state, 0, [1000]);
+  assert.deepEqual(state.scores, [30, 0]);
+  assert.deepEqual(state.result.penalties, [0, 0]);
+});
+
+test('札別の点数は船霊の計算でも守られ、終了点数で対局が終わる', () => {
+  const values = { ...DEFAULT_RULESET.scoring.values, phantom: 111 };
+  assert.equal(handValue([card(1, null, 'spirit'), card(2, null, 'phantom'), card(3, null, 'compass')], values), 111);
+
+  const ruleset = make((r) => { r.scoring.target = 10; });
+  const { state } = createGame({ playerCount: 2, ruleset, randInt: seeded(3) });
+  assert.equal(state.target, 10);
+  setHands(state, [[card(1000, 'tide', 3)], [card(1001, 'tide', 8), card(1002, 'tide', 2)]]);
+  state.activeSuit = 'tide';
+  state.activeRank = 1;
+  playCards(state, 0, [1000]);
+  assert.equal(state.phase, 'gameOver');
+});
+
+test('減点で終了点数と同じだけマイナスになると対局が終わり、最高得点の人が勝つ', () => {
+  const ruleset = make((r) => {
+    r.scoring.target = 100;
+    r.scoring.penaltyMultiplier = 5;
+    r.scoring.winMultiplier = 0.5;
+  });
+  const { state } = createGame({ playerCount: 3, ruleset, randInt: seeded(7) });
+  state.scores = [0, 40, -80];
+  setHands(state, [
+    [card(1000, 'tide', 3)],
+    [card(1001, 'tide', 1)], // -5
+    [card(1002, 'tide', 4)], // -20 で -100 に届く
+  ]);
+  state.activeSuit = 'tide';
+  state.activeRank = 1;
+  const events = playCards(state, 0, [1000]);
+  assert.equal(state.phase, 'gameOver');
+  assert.deepEqual(state.scores, [3, 35, -100]);
+  assert.equal(state.result.winner, 0); // 上がったのは席0
+  assert.equal(state.result.gameWinner, 1); // 勝者は最高得点の席1
+  assert.equal(events.find((e) => e.type === 'gameOver').seat, 1);
+});
+
+test('通常の終了では、上がって終了点数に届いた人が勝者になる', () => {
+  const ruleset = make((r) => { r.scoring.target = 10; });
+  const { state } = createGame({ playerCount: 2, ruleset, randInt: seeded(8) });
+  setHands(state, [[card(1000, 'tide', 3)], [card(1001, 'tide', 8), card(1002, 'tide', 2)]]);
+  state.activeSuit = 'tide';
+  state.activeRank = 1;
+  playCards(state, 0, [1000]);
+  assert.equal(state.result.gameWinner, 0);
+});
+
+test('山札にない色は人の操作でも CPU でも選べない', () => {
+  const ruleset = valid(make((r) => {
+    r.cards.numbers.colors = 2;
+    for (const rank of COLORED_RANKS) r.cards[rank].colors = 2;
+  }));
+  assert.deepEqual(deckSuits(ruleset), ['tide', 'lamp']);
+  const { state } = createGame({ playerCount: 2, ruleset, randInt: seeded(4) });
+  assert.deepEqual(viewFor(state, 0).suits, ['tide', 'lamp']);
+
+  setHands(state, [[card(1000, null, 'compass'), card(1001, 'tide', 1)], [card(1002, 'tide', 2)]]);
+  state.activeSuit = 'tide';
+  state.activeRank = 2;
+  assert.throws(() => playCards(state, 0, [1000], { suit: 'reed' }), { code: 'need_suit' });
+  // 手札に色がなくても、CPU は山札にある色から選ぶ
+  state.hands[0] = [card(1000, null, 'compass'), card(1001, null, 'tailwind')];
+  for (let seed = 0; seed < 50; seed++) {
+    for (const level of ['easy', 'normal', 'hard']) {
+      const move = chooseMove(viewFor(state, 0), level, seeded(seed));
+      assert.ok(['tide', 'lamp'].includes(move.suit), move.suit);
+    }
+  }
+});
+
+test('幻灯は採用していない札や、その札にない色に化けられない', () => {
+  const ruleset = valid(make((r) => {
+    r.cards.mirage.enabled = false;
+    r.cards.compass.copies = 0;
+    r.cards.surge.colors = 1;
+  }));
+  const { state } = createGame({ playerCount: 2, ruleset, randInt: seeded(5) });
+  setHands(state, [[card(1000, null, 'phantom'), card(1001, 'tide', 1)], [card(1002, 'tide', 2)]]);
+  state.activeSuit = 'tide';
+  state.activeRank = 2;
+  const options = phantomOptions(state);
+  const ranks = options.map((o) => o.rank);
+  assert.ok(!ranks.includes('mirage'));
+  assert.ok(!ranks.includes('compass'));
+  assert.deepEqual(options.find((o) => o.rank === 'surge').suits, ['tide']);
+  assert.throws(() => playCards(state, 0, [1000], { as: { rank: 'mirage' } }), { code: 'need_phantom_rank' });
+  assert.throws(() => playCards(state, 0, [1000], { as: { rank: 'surge', suit: 'lamp' } }), { code: 'need_suit' });
+});
+
+test('配札で数字札がなくなっても、最初の場札は必ず数字札になる', () => {
+  const ruleset = valid(make((r) => {
+    r.cards.numbers.colors = 1;
+    for (const n of NUMBERS) r.cards.numbers.copies[n] = 0;
+    r.cards.numbers.copies[5] = 1;
+    for (const rank of SPECIAL_RANKS) r.cards[rank].enabled = false;
+    r.cards.compass.enabled = true;
+    r.cards.compass.copies = 8;
+    r.cards.tailwind.enabled = true;
+    r.cards.tailwind.copies = 8;
+    r.cards.maelstrom.enabled = true;
+    r.cards.maelstrom.copies = 8;
+    r.cards.bore.enabled = true;
+    r.cards.bore.copies = 8;
+    r.cards.mooring.enabled = true;
+    r.cards.mooring.copies = 8;
+    r.cards.breakwater.enabled = true;
+    r.cards.breakwater.copies = 8;
+  }));
+  let swapped = 0;
+  for (let seed = 0; seed < 300; seed++) {
+    const { state, events } = createGame({ playerCount: 6, ruleset, randInt: seeded(seed) });
+    assert.equal(events[0].starter.rank, 5);
+    assert.equal(state.activeSuit, 'tide');
+    assert.equal(state.hands.flat().filter((c) => c.rank === 5).length, 0);
+    assert.equal(state.hands.flat().length + state.deck.length + 1, buildDeck(ruleset).length);
+    if (state.hands.some((hand) => hand.length !== 7)) swapped += 1;
+  }
+  assert.equal(swapped, 0);
+});
+
+test('13枚以上の連続出しでも対局が止まらない', () => {
+  const ruleset = valid(make((r) => {
+    r.cards.numbers.copies[7] = 8;
+    r.scoring.target = 10000;
+  }));
+  const { state } = createGame({ playerCount: 2, ruleset, randInt: seeded(6) });
+  const sevens = SUITS.flatMap((suit, s) => Array.from({ length: 8 }, (_, i) => card(1000 + s * 10 + i, suit, 7)));
+  setHands(state, [[...sevens, card(1100, 'tide', 1)], [card(1101, 'tide', 2)]]);
+  state.activeSuit = 'tide';
+  state.activeRank = 1;
+  const move = chooseMove(viewFor(state, 0), 'hard', seeded(1));
+  assert.equal(move.cardIds.length, 32);
+  playCards(state, 0, move.cardIds, move);
+  assert.equal(state.hands[0].length, 1);
+});
+
+test('極端な構成でも CPU 同士で対局を最後まで終えられる', () => {
+  const allOff = (r) => {
+    for (const rank of SPECIAL_RANKS) r.cards[rank].enabled = false;
+  };
+  const cases = {
+    数字札だけの1色: (r) => {
+      allOff(r);
+      r.cards.numbers.colors = 1;
+      for (const n of NUMBERS) r.cards.numbers.copies[n] = 8;
+    },
+    攻撃札だらけ: (r) => {
+      for (const rank of ['surge', 'maelstrom', 'bore', 'tempest', 'rebound']) r.cards[rank].copies = 8;
+      for (const n of NUMBERS) r.cards.numbers.copies[n] = 1;
+    },
+    変化札だらけ: (r) => {
+      for (const rank of ['phantom', 'mirage', 'spirit', 'strand']) r.cards[rank].copies = 8;
+    },
+    数字札が1枚だけ: (r) => {
+      for (const n of NUMBERS) r.cards.numbers.copies[n] = 0;
+      r.cards.numbers.copies[1] = 1;
+      r.cards.numbers.colors = 1;
+    },
+    色がばらばら: (r) => {
+      r.cards.numbers.colors = 1;
+      r.cards.calm.colors = 2;
+      r.cards.turnback.colors = 3;
+      r.cards.pilot.colors = 4;
+      r.cards.crosscurrent.colors = 2;
+    },
+    重い減点: (r) => {
+      r.scoring.penaltyMultiplier = 5;
+      r.scoring.winMultiplier = 0.5;
+      r.scoring.chainBonus = 0;
+      for (const rank of SPECIAL_RANKS) r.scoring.values[rank] = 0;
+    },
+    Phantomの化け先なし: (r) => {
+      for (const rank of SPECIAL_RANKS) r.cards[rank].enabled = rank === 'phantom' || rank === 'spirit';
+    },
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    const ruleset = valid(make((r) => {
+      r.scoring.target = 60;
+      change(r);
+    }));
+    for (const playerCount of [2, 3, 6]) {
+      for (const seed of [1, 2]) {
+        const state = playOut(ruleset, { playerCount, seed });
+        assert.equal(state.phase, 'gameOver', `${name} ${playerCount}人`);
+        assert.ok(state.scores.some((score) => Math.abs(score) >= 60), name);
+      }
+    }
+    playOut(ruleset, { playerCount: 4, seed: 3, difficulty: 'easy' });
+  }
+});
+
+// ---- 部屋 ----
+
+function setup() {
+  const manager = new RoomManager({
+    timing: {
+      cpuMinMs: 100000, cpuMaxMs: 100000, disconnectedMs: 100000, turnMs: 100000, roundMs: 100000,
+    },
+  });
+  const client = () => {
+    const conn = { session: null, inbox: [], send(msg) { this.inbox.push(msg); } };
+    conn.last = (t) => conn.inbox.filter((m) => m.t === t).at(-1);
+    return conn;
+  };
+  const cleanup = () => {
+    for (const room of [...manager.rooms.values()]) room.destroy();
+    clearInterval(manager.sweeper);
+  };
+  return { manager, client, cleanup };
+}
+
+test('最大構成のテーマでも create メッセージが WebSocket の上限に収まる', () => {
+  const ruleset = make((r) => {
+    r.scoring.target = 10000;
+    r.scoring.winMultiplier = 4.5;
+    r.scoring.penaltyMultiplier = 4.5;
+    for (const rank of SPECIAL_RANKS) r.scoring.values[rank] = 200;
+  });
+  const size = Buffer.byteLength(JSON.stringify({
+    t: 'create', name: 'x'.repeat(12), cpu: 5, difficulty: 'normal', autoStart: true, ruleset,
+  }));
+  assert.ok(size < 4096, `${size} bytes`);
+});
+
+test('CPU戦はテーマのルールで始まり、部屋の表示とスナップショットに残る', () => {
+  const { manager, client, cleanup } = setup();
+  try {
+    const ruleset = make((r) => {
+      r.scoring.target = 777;
+      r.scoring.penaltyMultiplier = 1;
+      r.cards.spirit.enabled = false;
+    });
+    const conn = client();
+    manager.handle(conn, {
+      t: 'create', name: 'Me', cpu: 2, difficulty: 'easy', autoStart: true, ruleset,
+    });
+    const state = conn.last('state');
+    assert.equal(state.room.solo, true);
+    assert.equal(state.room.target, 777);
+    assert.equal(state.game.target, 777);
+    assert.deepEqual(state.room.ruleset, ruleset);
+
+    const { room } = conn.session;
+    assert.ok(room.game.deck.concat(room.game.hands.flat()).every((c) => c.rank !== 'spirit'));
+
+    const snapshot = JSON.parse(JSON.stringify(room.toSnapshot()));
+    room.destroy();
+    const restored = manager.restoreRoom(snapshot);
+    assert.equal(restored.target, 777);
+    assert.equal(restored.solo, true);
+    assert.deepEqual(restored.ruleset, ruleset);
+    assert.equal(restored.game.ruleset.scoring.penaltyMultiplier, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test('不正なテーマは部屋を作らずに拒否する', () => {
+  const { manager, client, cleanup } = setup();
+  try {
+    const conn = client();
+    manager.handle(conn, {
+      t: 'create', name: 'Me', cpu: 1, autoStart: true, ruleset: make((r) => { r.scoring.target = 1; }),
+    });
+    assert.equal(conn.last('error').code, 'bad_ruleset');
+    assert.equal(manager.rooms.size, 0);
+    assert.equal(conn.session, null);
+
+    // 友だち対戦の部屋ではテーマのルールを使えない
+    const friend = client();
+    manager.handle(friend, { t: 'create', name: 'Me', ruleset: clone() });
+    assert.equal(friend.last('error').code, 'bad_ruleset');
+    assert.equal(manager.rooms.size, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test('友だち対戦の部屋は標準ルールのままで、テーマに切り替えられない', () => {
+  const { manager, client, cleanup } = setup();
+  try {
+    const host = client();
+    manager.handle(host, { t: 'create', name: 'Host', target: 400 });
+    const { room } = host.session;
+    assert.equal(room.solo, false);
+    assert.equal(host.last('state').room.target, 400);
+    assert.equal(isDefaultRuleset(host.last('state').room.ruleset), true);
+
+    manager.handle(host, { t: 'setRuleset', ruleset: make((r) => { r.scoring.target = 50; }) });
+    assert.equal(host.last('error').code, 'bad_phase');
+    assert.equal(room.target, 400);
+
+    manager.handle(host, { t: 'setTarget', target: 100 });
+    assert.equal(room.target, 100);
+
+    const guest = client();
+    manager.handle(guest, { t: 'join', code: room.code, name: 'Guest' });
+    assert.equal(guest.last('joined').code, room.code);
+  } finally {
+    cleanup();
+  }
+});
+
+test('カスタムルールのCPU戦の部屋には参加できず、待合でテーマを切り替えられる', () => {
+  const { manager, client, cleanup } = setup();
+  try {
+    const host = client();
+    manager.handle(host, {
+      t: 'create', name: 'Me', cpu: 1, autoStart: true, ruleset: make((r) => { r.scoring.target = 10; }),
+    });
+    const { room } = host.session;
+    room.game.phase = 'gameOver';
+    manager.handle(host, { t: 'toLobby' });
+    assert.equal(host.last('state').room.status, 'lobby');
+
+    const guest = client();
+    manager.handle(guest, { t: 'join', code: room.code, name: 'Guest' });
+    assert.equal(guest.last('error').code, 'room_private');
+
+    manager.handle(host, { t: 'setTarget', target: 100 });
+    assert.equal(host.last('error').code, 'bad_phase');
+
+    manager.handle(host, { t: 'setRuleset', ruleset: make((r) => { r.scoring.target = 321; }) });
+    assert.equal(host.last('state').room.target, 321);
+
+    host.inbox.length = 0;
+    manager.handle(host, { t: 'setRuleset', ruleset: { nope: true } });
+    assert.equal(host.last('error').code, 'bad_ruleset');
+    assert.equal(room.target, 321);
+
+    manager.handle(host, { t: 'start' });
+    assert.equal(host.last('state').game.target, 321);
+    manager.handle(host, { t: 'setRuleset', ruleset: clone() });
+    assert.equal(host.last('error').code, 'bad_phase'); // 対局中は変更できない
+  } finally {
+    cleanup();
+  }
+});
+
+test('ルールを持たない古い保存データは標準ルールで戻す', () => {
+  const { manager, client, cleanup } = setup();
+  try {
+    const conn = client();
+    manager.handle(conn, {
+      t: 'create', name: 'Me', cpu: 1, autoStart: true,
+    });
+    const { room } = conn.session;
+    const snapshot = JSON.parse(JSON.stringify(room.toSnapshot()));
+    delete snapshot.solo;
+    delete snapshot.ruleset;
+    delete snapshot.game.ruleset;
+    delete snapshot.game.suits;
+    room.destroy();
+    const restored = manager.restoreRoom(snapshot);
+    assert.equal(isDefaultRuleset(restored.ruleset), true);
+    assert.equal(isDefaultRuleset(restored.game.ruleset), true);
+    assert.deepEqual(restored.game.suits, SUITS);
+    assert.deepEqual(viewFor(restored.game, 0).suits, SUITS);
+  } finally {
+    cleanup();
+  }
+});

@@ -1,9 +1,10 @@
 // 部屋の管理。席・タイマー・CPUの手番進行を受け持ち、ルール判定は engine.js に任せる。
 import { randomHex, randomInt } from './random.js';
 import {
-  createGame, drawForTurn, nextRound, passTurn, playCards, viewFor, RuleError,
+  createGame, drawForTurn, nextRound, passTurn, playCards, SUITS, viewFor, RuleError,
 } from './engine.js';
 import { chooseMove, DIFFICULTIES } from './ai.js';
+import { DEFAULT_RULESET, isDefaultRuleset, validateRuleset } from './ruleset.js';
 
 export const MAX_SEATS = 6;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -33,10 +34,20 @@ export function sanitizeName(raw) {
   return [...cleaned].slice(0, 12).join('') || 'Sailor';
 }
 
+function parseRuleset(raw) {
+  const { ruleset, errors } = validateRuleset(raw);
+  if (!ruleset) throw new RuleError('bad_ruleset', errors[0].message);
+  return ruleset;
+}
+
 class Room {
-  constructor(code, target, timing, onDestroy) {
+  // ruleset を渡すと、テーマのルールで遊ぶCPU戦の部屋(solo)になる
+  constructor(code, target, timing, onDestroy, ruleset = null) {
     this.code = code;
-    this.target = TARGETS.includes(target) ? target : 200;
+    this.solo = ruleset !== null;
+    this.ruleset = ruleset ?? DEFAULT_RULESET;
+    if (ruleset) this.target = ruleset.scoring.target;
+    else this.target = TARGETS.includes(target) ? target : 200;
     this.timing = timing;
     this.onDestroy = onDestroy;
     this.status = 'lobby';
@@ -94,7 +105,9 @@ class Room {
   start() {
     if (this.status !== 'lobby') throw new RuleError('bad_phase', 'The game has already started.');
     if (this.seats.length < 2) throw new RuleError('need_players', 'A game needs at least 2 players. Add a CPU to start.');
-    const { state, events } = createGame({ playerCount: this.seats.length, target: this.target });
+    const { state, events } = createGame({
+      playerCount: this.seats.length, target: this.target, ruleset: this.ruleset,
+    });
     this.game = state;
     this.status = 'playing';
     this.advance(events);
@@ -110,6 +123,8 @@ class Room {
     return {
       code: this.code,
       target: this.target,
+      solo: this.solo,
+      ruleset: this.ruleset,
       status: this.status,
       hostId: this.hostId,
       nextSeatId: this.nextSeatId,
@@ -129,6 +144,8 @@ class Room {
       code: this.code,
       status: this.status,
       target: this.target,
+      solo: this.solo,
+      ruleset: this.ruleset,
       hostId: this.hostId,
       youId: seat.id,
       seats: this.seats.map((s) => ({
@@ -280,8 +297,20 @@ class Room {
       case 'setTarget':
         requireHost();
         requireLobby();
+        // CPU戦の終了点数はテーマのルールで決まる
+        if (this.solo) throw new RuleError('bad_phase', 'Points to win are set by the theme.');
         if (!TARGETS.includes(msg.target)) throw new RuleError('bad_target', 'Points to win must be 100, 200, or 400.');
         this.target = msg.target;
+        this.broadcast();
+        return;
+      case 'setRuleset':
+        requireHost();
+        requireLobby();
+        if (!this.solo || this.humans().length > 1) {
+          throw new RuleError('bad_phase', 'Themes can be used only in games against the CPU.');
+        }
+        this.ruleset = parseRuleset(msg.ruleset);
+        this.target = this.ruleset.scoring.target;
         this.broadcast();
         return;
       case 'play':
@@ -402,11 +431,11 @@ export class RoomManager {
     throw new RuleError('server_busy', "Couldn't create a room. Try again.");
   }
 
-  createRoom(target) {
+  createRoom(target, ruleset = null) {
     if (this.rooms.size >= this.maxRooms) {
       throw new RuleError('server_busy', 'The server is busy. Try again in a moment.');
     }
-    const room = new Room(this.newCode(), target, this.timing, (r) => this.rooms.delete(r.code));
+    const room = new Room(this.newCode(), target, this.timing, (r) => this.rooms.delete(r.code), ruleset);
     this.rooms.set(room.code, room);
     return room;
   }
@@ -420,7 +449,9 @@ export class RoomManager {
     if (game && !(Array.isArray(game.hands) && game.hands.length === seats.length)) {
       throw new Error('保存データの対局が席と一致しません');
     }
-    const room = new Room(code, snapshot.target, this.timing, (r) => this.rooms.delete(r.code));
+    // ルールを持たない古い保存データは標準ルールの部屋として戻す
+    const ruleset = snapshot.solo ? parseRuleset(snapshot.ruleset) : null;
+    const room = new Room(code, snapshot.target, this.timing, (r) => this.rooms.delete(r.code), ruleset);
     room.status = snapshot.status;
     room.hostId = snapshot.hostId;
     room.nextSeatId = snapshot.nextSeatId;
@@ -432,7 +463,12 @@ export class RoomManager {
       timeouts: 0,
       graceTimer: null,
     }));
-    room.game = game ? { ...game, randInt: randomInt } : null;
+    room.game = game ? {
+      ...game,
+      ruleset: game.ruleset ?? DEFAULT_RULESET,
+      suits: game.suits ?? SUITS,
+      randInt: randomInt,
+    } : null;
     room.emptySince = Date.now();
     this.rooms.set(code, room);
     return room;
@@ -463,7 +499,12 @@ export class RoomManager {
     }
     switch (msg.t) {
       case 'create': {
-        const room = this.createRoom(msg.target);
+        // テーマのルールはCPU戦だけで使える
+        if (msg.ruleset !== undefined && !msg.autoStart) {
+          throw new RuleError('bad_ruleset', 'Themes can be used only in games against the CPU.');
+        }
+        const ruleset = msg.ruleset === undefined ? null : parseRuleset(msg.ruleset);
+        const room = this.createRoom(msg.target, ruleset);
         const seat = room.addHuman(msg.name, conn);
         conn.session = { room, seat };
         conn.send({ t: 'joined', code: room.code, token: seat.token });
@@ -478,6 +519,7 @@ export class RoomManager {
         const room = this.rooms.get(code);
         if (!room) throw new RuleError('room_not_found', `Room ${code || '(blank)'} wasn't found. Check the code.`);
         if (room.status !== 'lobby') throw new RuleError('room_started', 'This room has already started its game.');
+        if (!isDefaultRuleset(room.ruleset)) throw new RuleError('room_private', 'This room uses custom rules for a game against the CPU.');
         if (room.seats.length >= MAX_SEATS) throw new RuleError('room_full', 'This room is full.');
         const seat = room.addHuman(msg.name, conn);
         conn.session = { room, seat };

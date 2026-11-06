@@ -1,29 +1,34 @@
-// 潮灯りのブラウザ側。判定はすべてサーバーが行い、ここでは表示と操作の受付だけを担当する。
+// Sano のブラウザ側。判定はすべてサーバーが行い、ここでは表示と操作の受付だけを担当する。
 
-const SUITS = {
-  tide: { name: 'Tide' },
-  lamp: { name: 'Lamp' },
-  reed: { name: 'Reed' },
-  shell: { name: 'Shell' },
-};
+import {
+  DEFAULT_LOOK, DEFAULT_NAMES, LOOKS, NAME_SETS,
+} from './themes.js';
+import {
+  buildDeck, isDefaultRuleset, isRankInDeck,
+} from './ruleset.js';
+import {
+  applyCardColors, createThemeStore, DEFAULT_DESIGN, resolveNames, validateDesign,
+} from './theme-store.js';
+import { createThemeEditor } from './theme-editor.js';
+
 const RANKS = {
-  calm: { name: 'Calm', points: 10, help: 'Skips the next player.' },
-  turnback: { name: 'Turnback', points: 10, help: 'Reverses the turn order. With two players, it skips your opponent.' },
-  surge: { name: 'Surge', points: 10, help: 'The next player draws 2. They can pass it on by stacking another Surge.' },
-  pilot: { name: 'Pilot', points: 10, help: 'Can bring one number card, Calm, Turnback, or Surge of any color. The brought card sets the color and its effect applies.' },
-  crosscurrent: { name: 'Tideline', points: 20, help: 'Playable when the current color is one of its two colors. Choose which of the two comes next, and optionally skip the next player, reverse the order, or both.' },
-  compass: { name: 'Compass', points: 20, help: 'Play it anytime and choose the next color.' },
-  tailwind: { name: 'Tailwind', points: 30, help: 'Choose the next color, then play one more card or pass.' },
-  maelstrom: { name: 'Maelstrom', points: 30, help: 'Play it anytime. Choose the next color, and the next player draws 4. It can be stacked on a Surge or Maelstrom.' },
-  bore: { name: 'Tidal Bore', points: 30, help: "Choose the next color. The next player draws 3 and loses their turn. It can't be stacked." },
-  tempest: { name: 'Tempest', points: 40, help: 'Choose the next color, an opponent, and any change to the turn order. That opponent draws 5 and sits out their next turn. Then you may play one more card.' },
-  strand: { name: 'Aground', points: 30, help: "Place it in front of an opponent. On each of their next two turns, they draw 1 and lose the turn. The card on the table doesn't change." },
-  mooring: { name: 'Mooring', points: 20, help: 'Play it only when a draw attack hits you. It cancels all the cards. The color stays the same.' },
-  breakwater: { name: 'Breakwater', points: 30, help: 'Cancels a draw attack and lets you choose the next color. You can also play it anytime as a color change.' },
-  rebound: { name: 'Backwash', points: 30, help: 'Play it only when a draw attack hits you. It sends the same number of cards back to whoever last attacked.' },
-  mirage: { name: 'Mirage', points: 30, help: "Copies the card on the table, including its effect. It can't answer a Tidal Bore, a Tempest, or a Backwash." },
-  phantom: { name: 'Phantom', points: 50, help: "Becomes any card except a number card or Spirit, following that card's rules. It costs 50 points if left in your hand." },
-  spirit: { name: 'Spirit', points: 0, help: 'Play it as your last card to go out at once, even under attack. If someone else goes out while you hold it, only your number cards and Phantoms count against you.' },
+  calm: { help: 'Skips the next player.' },
+  turnback: { help: 'Reverses the turn order. With two players, it skips your opponent.' },
+  surge: { help: 'The next player draws 2. They can pass it on by stacking another {surge}.' },
+  pilot: { help: 'Can bring one number card, {calm}, {turnback}, or {surge} of any color. The brought card sets the color and its effect applies.' },
+  crosscurrent: { help: 'Playable when the current color is one of its two colors. Choose which of the two comes next, and optionally skip the next player, reverse the order, or both.' },
+  compass: { help: 'Play it anytime and choose the next color.' },
+  tailwind: { help: 'Choose the next color, then play one more card or pass.' },
+  maelstrom: { help: 'Play it anytime. Choose the next color, and the next player draws 4. It can be stacked on a {surge} or {maelstrom}.' },
+  bore: { help: "Choose the next color. The next player draws 3 and loses their turn. It can't be stacked." },
+  tempest: { help: 'Choose the next color, an opponent, and any change to the turn order. That opponent draws 5 and sits out their next turn. Then you may play one more card.' },
+  strand: { help: "Place it in front of an opponent. On each of their next two turns, they draw 1 and lose the turn. The card on the table doesn't change." },
+  mooring: { help: 'Play it only when a draw attack hits you. It cancels all the cards. The color stays the same.' },
+  breakwater: { help: 'Cancels a draw attack and lets you choose the next color. You can also play it anytime as a color change.' },
+  rebound: { help: 'Play it only when a draw attack hits you. It sends the same number of cards back to whoever last attacked.' },
+  mirage: { help: "Copies the card on the table, including its effect. It can't answer a {bore}, a {tempest}, or a {rebound}." },
+  phantom: { help: "Becomes any card except a number card or {spirit}, following that card's rules. Its points always count if it's left in your hand." },
+  spirit: { help: 'Play it as your last card to go out at once, even under attack. If someone else goes out while you hold it, only your number cards and {phantom} cards count against you.' },
 };
 const WILD_RANKS = ['compass', 'tailwind', 'maelstrom', 'bore', 'tempest', 'strand', 'mooring', 'breakwater', 'rebound', 'mirage', 'phantom', 'spirit'];
 const CHAIN_RANKS = ['calm', 'turnback', 'surge'];
@@ -34,8 +39,11 @@ const SUIT_ORDER = ['tide', 'lamp', 'reed', 'shell'];
 const STAMPS = ['Hello', 'Nice one', 'Ouch', 'Didn\'t see that', 'Thanks', 'Rematch?'];
 const DIFFICULTY_LABELS = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 const TARGETS = [100, 200, 400];
-const STORAGE_KEY = 'tidelight.session';
-const NAME_KEY = 'tidelight.name';
+const STORAGE_KEY = 'sano.session';
+const NAME_KEY = 'sano.name';
+const LOOK_KEY = 'sano.look';
+const NAMES_KEY = 'sano.names';
+const DESIGN_KEY = 'sano.design';
 
 // 公開用ビルドでは data-mode="local" になり、サーバーなしのCPU戦だけで動く
 const LOCAL_MODE = document.documentElement.dataset.mode === 'local';
@@ -65,6 +73,26 @@ const storage = (area) => ({
 const nameStore = storage(() => localStorage);
 // CPU戦はタブを閉じても続きから遊べるように、ブラウザ全体で覚える
 const sessionStore = storage(() => (LOCAL_MODE ? localStorage : sessionStorage));
+// 見た目と名称の選択は対局に関わらないので、ブラウザごとに覚える
+const savedChoice = (key, choices, fallback) => {
+  const saved = nameStore.get(key);
+  return saved !== null && Object.hasOwn(choices, saved) ? saved : fallback;
+};
+
+// テーマで指定した札の色と札名。Style で look や names を変えても残る
+function savedOverrides(look, names) {
+  try {
+    const { design } = validateDesign({ look, names, ...JSON.parse(nameStore.get(DESIGN_KEY)) });
+    if (design) return { colors: design.colors, nameOverrides: design.nameOverrides };
+  } catch {
+    // 壊れていれば指定なしとして扱う
+  }
+  return { colors: DEFAULT_DESIGN.colors, nameOverrides: DEFAULT_DESIGN.nameOverrides };
+}
+
+const themeStore = createThemeStore();
+const initialLook = savedChoice(LOOK_KEY, LOOKS, DEFAULT_LOOK);
+const initialNames = savedChoice(NAMES_KEY, NAME_SETS, DEFAULT_NAMES);
 
 const app = {
   ws: null,
@@ -81,16 +109,30 @@ const app = {
   retry: 0,
   deadline: null,
   shownResultKey: null,
+  look: initialLook,
+  names: initialNames,
+  overrides: savedOverrides(initialLook, initialNames),
+  previewNames: null,
+  logEntries: [],
   reduceMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
 };
+
+// ---- 名称 ----
+
+const nameSet = () => app.previewNames ?? resolveNames({ names: app.names, nameOverrides: app.overrides.nameOverrides });
+const suitName = (suit) => nameSet().suits[suit];
+const rankName = (rank) => nameSet().ranks[rank];
+const term = (key) => nameSet().terms[key];
+const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
+const fillNames = (text) => text.replace(/\{([a-z]+)\}/g, (_, rank) => rankName(rank));
 
 // ---- 札の描画 ----
 
 function cardName(card) {
-  if (WILD_RANKS.includes(card.rank)) return RANKS[card.rank].name;
-  if (card.rank === 'crosscurrent') return `${SUITS[card.suits[0]].name}/${SUITS[card.suits[1]].name} Tideline`;
-  const rank = typeof card.rank === 'number' ? card.rank : RANKS[card.rank].name;
-  return `${SUITS[card.suit].name} ${rank}`;
+  if (WILD_RANKS.includes(card.rank)) return rankName(card.rank);
+  if (card.rank === 'crosscurrent') return `${suitName(card.suits[0])}/${suitName(card.suits[1])} ${rankName(card.rank)}`;
+  const rank = typeof card.rank === 'number' ? card.rank : rankName(card.rank);
+  return `${suitName(card.suit)} ${rank}`;
 }
 
 // 札の隅に置く小さな色の印
@@ -111,18 +153,18 @@ function cardElement(card, tag = 'div') {
   if (typeof card.rank === 'number') {
     node.append(el('span', 'pip', String(card.rank)), suitMark('pip-suit', card.suit), icon(card.suit));
   } else if (wild) {
-    node.append(icon(card.rank), el('span', 'label', RANKS[card.rank].name));
+    node.append(icon(card.rank), el('span', 'label', rankName(card.rank)));
   } else if (card.rank === 'crosscurrent') {
     const [a, b] = card.suits;
     node.append(
       suitMark(`pip pip-icon ink-${a}`, a),
       suitMark(`pip-suit ink-${b}`, b),
       icon(card.rank),
-      el('span', 'label', RANKS[card.rank].name),
+      el('span', 'label', rankName(card.rank)),
     );
   } else {
     node.classList.add('action');
-    node.append(suitMark('pip-suit', card.suit), icon(card.rank), el('span', 'label', RANKS[card.rank].name));
+    node.append(suitMark('pip-suit', card.suit), icon(card.rank), el('span', 'label', rankName(card.rank)));
   }
   node.setAttribute('aria-label', cardName(card));
   return node;
@@ -236,6 +278,7 @@ function backHome(notice) {
   app.room = null;
   app.game = null;
   app.selection = [];
+  clearLog();
   closeAllDialogs();
   setScreen('home');
   setNotice(notice);
@@ -276,6 +319,8 @@ function onState(msg) {
     closeAllDialogs();
     app.shownResultKey = null;
     app.selection = [];
+    // 待合では席の並びが変わるので、古い記録を名前の入れ替えに使わないよう消す
+    clearLog();
     setScreen('lobby');
     renderLobby();
     return;
@@ -313,6 +358,12 @@ function renderLobby() {
   const { room } = app;
   $('lobbyCode').textContent = room.code;
   const isHost = room.hostId === room.youId;
+  const humans = room.seats.filter((s) => s.kind === 'human').length;
+  $('lobbyShare').hidden = !isDefaultRuleset(room.ruleset);
+  $('targetField').hidden = room.solo;
+  $('lobbyTheme').hidden = !(room.solo && humans === 1);
+  $('lobbyThemeNote').textContent = `First to ${room.target} points, with a deck of ${cardCount(buildDeck(room.ruleset).length)}.`;
+  renderThemeSelects();
   const list = $('seatList');
   list.replaceChildren();
   for (const seat of room.seats) {
@@ -371,7 +422,7 @@ function nextSeatIndex() {
 
 function renderTable(events, previous) {
   const { game, room } = app;
-  document.documentElement.style.setProperty('--active-glow', `var(--${game.activeSuit}-glow)`);
+  document.documentElement.style.setProperty('--active-glow', `var(--glow-${game.activeSuit})`);
   $('roundLabel').replaceChildren(`Round ${game.round}`, el('span', 'target-note', `, first to ${game.target}`));
   const humanCount = room.seats.filter((s) => s.kind === 'human').length;
   $('stampToggle').hidden = humanCount < 2;
@@ -421,7 +472,7 @@ function renderOpponents() {
 
 function seatConditions(player) {
   const parts = [];
-  if (player.stranded > 0) parts.push(`Aground: ${player.stranded} left`);
+  if (player.stranded > 0) parts.push(`${rankName('strand')}: ${player.stranded} left`);
   if (player.resting > 0) parts.push('Sits out next');
   return parts.join(', ');
 }
@@ -444,15 +495,15 @@ function renderCenter(previous) {
 
   $('lanternIcon').setAttribute('href', `#s-${game.activeSuit}`);
   const label = $('lanternLabel');
-  label.textContent = SUITS[game.activeSuit].name;
+  label.textContent = suitName(game.activeSuit);
   const rankText = typeof game.activeRank === 'number' ? `Number ${game.activeRank}`
-    : ['mirage', 'phantom'].includes(game.top?.rank) ? `Acting as ${RANKS[game.activeRank].name}` : '';
+    : ['mirage', 'phantom'].includes(game.top?.rank) ? `Acting as ${rankName(game.activeRank)}` : '';
   const sub = el('span', 'sub', rankText);
   label.append(sub);
 
   const pending = $('pending');
   pending.hidden = game.pendingDraw === 0;
-  pending.textContent = `Wave: draw ${game.pendingDraw}`;
+  pending.textContent = `${capitalize(term('attack'))}: draw ${game.pendingDraw}`;
 }
 
 function renderMe() {
@@ -590,8 +641,8 @@ function optionNeeds() {
   const asSuits = phantom && as ? game.phantomOptions.find((o) => o.rank === as.rank)?.suits ?? null : null;
 
   let suits = null;
-  if (SUIT_CHOOSING.includes(effect)) suits = SUIT_ORDER;
-  else if (effect === 'crosscurrent' && rank !== 'mirage') suits = first.suits ?? SUIT_ORDER;
+  if (SUIT_CHOOSING.includes(effect)) suits = game.suits;
+  else if (effect === 'crosscurrent' && rank !== 'mirage') suits = first.suits ?? game.suits;
 
   const target = effect === 'tempest' || effect === 'strand';
   const flow = effect === 'tempest' || effect === 'crosscurrent';
@@ -639,7 +690,7 @@ function suitButtons(suits, onPick) {
   for (const suit of suits) {
     const button = el('button', `suit-${suit}`);
     button.type = 'button';
-    const label = el('span', '', SUITS[suit].name);
+    const label = el('span', '', suitName(suit));
     const held = app.game.hand.filter((c) => c.suit === suit && c.id !== app.options.first.id).length;
     label.append(el('small', '', `${held} in hand`));
     button.append(icon(suit), label);
@@ -655,7 +706,7 @@ function renderOptions() {
   const { game, room } = app;
   const body = $('optionsBody');
   body.replaceChildren();
-  $('optionsTitle').textContent = `Play ${RANKS[o.first.rank].name}`;
+  $('optionsTitle').textContent = `Play ${rankName(o.first.rank)}`;
 
   const refresh = (change) => {
     change();
@@ -665,7 +716,7 @@ function renderOptions() {
   if (needs.phantom) {
     const row = el('div', 'opt-row');
     for (const option of game.phantomOptions) {
-      row.append(optionButton(RANKS[option.rank].name, o.as?.rank === option.rank, () => refresh(() => {
+      row.append(optionButton(rankName(option.rank), o.as?.rank === option.rank, () => refresh(() => {
         o.as = { rank: option.rank };
         o.suit = null;
         o.target = null;
@@ -675,12 +726,12 @@ function renderOptions() {
       })));
     }
     body.append(optionSection('Which card should it become?', row));
-    if (o.as) body.append(el('p', '', RANKS[o.as.rank].help));
+    if (o.as) body.append(el('p', '', fillNames(RANKS[o.as.rank].help)));
   }
   if (needs.asSuits) {
     const row = el('div', 'opt-row');
     for (const suit of needs.asSuits) {
-      row.append(optionButton(SUITS[suit].name, o.as.suit === suit, () => refresh(() => { o.as.suit = suit; })));
+      row.append(optionButton(suitName(suit), o.as.suit === suit, () => refresh(() => { o.as.suit = suit; })));
     }
     body.append(optionSection('Its color', row));
   }
@@ -695,7 +746,7 @@ function renderOptions() {
     } else {
       const row = el('div', 'opt-row');
       for (const suit of needs.suits) {
-        row.append(optionButton(SUITS[suit].name, o.suit === suit, () => refresh(() => { o.suit = suit; })));
+        row.append(optionButton(suitName(suit), o.suit === suit, () => refresh(() => { o.suit = suit; })));
       }
       body.append(optionSection('Next color', row));
     }
@@ -751,7 +802,7 @@ function renderCaption(events) {
     if (isMyTurn()) {
       if (game.bonusPlay) status = game.legal.length ? 'You can play one more card, or pass.' : 'You have no card to play. Pass to continue.';
       else if (game.canPass) status = 'Play the card you drew, or pass.';
-      else if (game.pendingDraw > 0) status = game.legal.length ? `Answer the wave, or draw ${game.pendingDraw}.` : `You can't answer the wave. Draw ${game.pendingDraw}.`;
+      else if (game.pendingDraw > 0) status = game.legal.length ? `Answer the ${term('attack')}, or draw ${game.pendingDraw}.` : `You can't answer the ${term('attack')}. Draw ${game.pendingDraw}.`;
       else status = game.legal.length ? 'Your turn. Choose a card.' : 'You have no card to play. Draw from the deck.';
     } else {
       status = `${seatName(game.current)}'s turn.`;
@@ -766,11 +817,11 @@ function eventText(event) {
   switch (event.type) {
     case 'play': {
       const names = event.cards.map(cardName).join(' and ');
-      const effectName = typeof event.effect === 'number' ? event.effect : RANKS[event.effect]?.name;
+      const effectName = typeof event.effect === 'number' ? event.effect : rankName(event.effect);
       const copied = event.cards[0].rank === 'mirage' ? ` (copied ${effectName})` : '';
-      const shown = event.as ? ` (as ${RANKS[event.as].name})` : '';
+      const shown = event.as ? ` (as ${rankName(event.as)})` : '';
       const target = event.target !== null && event.target !== undefined ? ` Target: ${seatObject(event.target)}.` : '';
-      const suit = event.suit ? ` The color is now ${SUITS[event.suit].name}.` : '';
+      const suit = event.suit ? ` The color is now ${suitName(event.suit)}.` : '';
       return `${who} played ${names}${copied}${shown}.${target}${suit}`;
     }
     case 'draw':
@@ -779,11 +830,11 @@ function eventText(event) {
     case 'pass': return `${who} passed.`;
     case 'skip': return `Skipped ${seatObject(event.seat)}.`;
     case 'rest': return `${who} sat out.`;
-    case 'stranded': return `${who} ran aground: drew ${event.count} and lost the turn.${event.left > 0 ? ` ${event.left} more to go.` : ' Back afloat.'}`;
-    case 'rebound': return `Backwash sent ${cardCount(event.amount)} to ${seatObject(event.seat)}.`;
+    case 'stranded': return `${who} ${term('stranded')}: drew ${event.count} and lost the turn.${event.left > 0 ? ` ${event.left} more to go.` : ` ${term('freed')}`}`;
+    case 'rebound': return `${rankName('rebound')} sent ${cardCount(event.amount)} to ${seatObject(event.seat)}.`;
     case 'bonus': return `One more play for ${seatObject(event.seat)}.`;
     case 'reverse': return 'The turn order reversed.';
-    case 'cancel': return `The wave of ${cardCount(event.amount)} was stopped.`;
+    case 'cancel': return `The ${term('attack')} of ${cardCount(event.amount)} was stopped.`;
     case 'reshuffle': return 'The discard pile was reshuffled into the deck.';
     case 'roundEnd':
       if (event.stalled) return `The turn limit was reached. ${who} had the fewest cards and took the round.`;
@@ -793,17 +844,40 @@ function eventText(event) {
   }
 }
 
-function addLog(event) {
+// 名称を切り替えたときに作り直せるよう、記録は元の出来事のまま持っておく
+function logItem(entry) {
+  if (entry.text) return el('li', '', entry.text);
+  const { event } = entry;
+  if (event.type === 'roundStart') return el('li', 'round-mark', `Round ${event.round}. First turn: ${seatObject(event.seat)}.`);
+  const text = eventText(event);
+  return text ? el('li', '', text) : null;
+}
+
+function appendLog(entry) {
+  const item = logItem(entry);
+  if (!item) return;
   const log = $('log');
-  if (event.type === 'roundStart') {
-    log.append(el('li', 'round-mark', `Round ${event.round}. First turn: ${seatObject(event.seat)}.`));
-  } else {
-    const text = eventText(event);
-    if (text) log.append(el('li', '', text));
+  app.logEntries.push(entry);
+  log.append(item);
+  while (log.children.length > 120) {
+    log.firstElementChild.remove();
+    app.logEntries.shift();
   }
-  while (log.children.length > 120) log.firstElementChild.remove();
   const panel = $('logPanel');
   panel.scrollTop = panel.scrollHeight;
+}
+
+function addLog(event) {
+  appendLog({ event });
+}
+
+function clearLog() {
+  app.logEntries = [];
+  $('log').replaceChildren();
+}
+
+function rebuildLog() {
+  $('log').replaceChildren(...app.logEntries.map(logItem).filter(Boolean));
 }
 
 // ---- 札の移動アニメーション ----
@@ -861,13 +935,17 @@ function renderResult() {
   }
   const key = `${room.code}:${game.round}:${game.phase}`;
   const win = result.winner === game.you;
+  // 減点で終わった対局では、上がった人と対局の勝者が違うことがある
+  const champion = result.gameWinner ?? result.winner;
   const title = result.gameOver
-    ? (win ? 'You win!' : `${seatName(result.winner)} wins`)
+    ? (champion === game.you ? 'You win!' : `${seatName(champion)} wins`)
     : (win ? 'You went out' : `${seatName(result.winner)} went out`);
   $('resultTitle').textContent = title;
   const stalled = result.stalled ? 'The turn limit was reached, so the fewest cards took the round. ' : '';
   const bonus = result.bonus ? ` Chain finish bonus: +${result.bonus}.` : '';
-  $('resultDetail').textContent = `${stalled}+${result.points} points for ${seatObject(result.winner)}.${bonus}`;
+  const fell = result.gameOver && result.scores.some((score) => score <= -game.target)
+    ? ` A score fell to -${game.target}, so the highest score wins.` : '';
+  $('resultDetail').textContent = `${stalled}+${result.points} points for ${seatObject(result.winner)}.${bonus}${fell}`;
 
   const rows = $('resultRows');
   rows.replaceChildren();
@@ -880,8 +958,9 @@ function renderResult() {
     for (const card of sortedHand(result.hands[index])) mini.append(cardElement(card));
     cardsCell.append(mini);
     if (result.hands[index].length) {
-      const blessed = result.blessed?.[index] ? 'Spirit canceled special-card points' : '';
-      cardsCell.append(el('div', 'value', [`${result.values[index]} pts`, blessed].filter(Boolean).join(', ')));
+      const blessed = result.blessed?.[index] ? `${rankName('spirit')} canceled special-card points` : '';
+      const penalty = result.penalties?.[index] ? `lost ${result.penalties[index]} pts` : '';
+      cardsCell.append(el('div', 'value', [`${result.values[index]} pts`, penalty, blessed].filter(Boolean).join(', ')));
     }
     tr.append(cardsCell, el('td', '', `${result.scores[index]} pts`));
     rows.append(tr);
@@ -926,8 +1005,7 @@ function showStamp(seatId, stampId) {
 }
 
 function addLogText(text) {
-  $('log').append(el('li', '', text));
-  $('logPanel').scrollTop = $('logPanel').scrollHeight;
+  appendLog({ text });
 }
 
 // ---- 画面の組み立てと操作 ----
@@ -949,9 +1027,35 @@ function renderHomeChoices() {
   });
 }
 
-function buildStatic() {
+// 対局中や待合では部屋のルールを、それ以外では選んでいるテーマのルールを見せる
+const currentRuleset = () => app.room?.ruleset ?? themeStore.active().ruleset;
+
+function scoringText({ scoring }) {
+  const multiplied = scoring.winMultiplier === 1 ? '' : `, multiplied by ${scoring.winMultiplier}`;
+  const chain = scoring.chainBonus > 0 ? ` Going out with a chain adds ${scoring.chainBonus} points.` : '';
+  const penalty = scoring.penaltyMultiplier > 0
+    ? ` Everyone else also loses the points left in their own hand, multiplied by ${scoring.penaltyMultiplier}. Scores can go below zero. The game also ends when anyone falls to -${scoring.target}, and the highest score wins.`
+    : '';
+  return `The first player to empty their hand scores the points left in everyone else's hand${multiplied}. Number cards are worth their number, and special cards are worth the points listed above.${chain}${penalty} If you go out on a draw attack, the other player draws before the points are counted.`;
+}
+
+// 山札にある札だけを挙げる
+function chainsText(ruleset) {
+  const names = CHAIN_RANKS.filter((rank) => isRankInDeck(ruleset, rank)).map(rankName);
+  const last = names.pop();
+  const list = names.length > 1 ? `${names.join(', ')}, or ${last}` : [...names, last].filter(Boolean).join(' or ');
+  const what = list ? `matching numbers, or matching ${list} cards,` : 'matching numbers';
+  return `You can play ${what} together even when their colors differ. Only the first card has to fit the table. The last card you pick sets the next color, and effects add up for each card.`;
+}
+
+function renderRules() {
+  const ruleset = currentRuleset();
+  $('rulesChains').textContent = chainsText(ruleset);
+  $('rulesScoring').textContent = scoringText(ruleset);
   const rules = $('rulesCards');
+  rules.replaceChildren();
   for (const [rank, info] of Object.entries(RANKS)) {
+    if (!isRankInDeck(ruleset, rank)) continue;
     const li = el('li');
     const wild = WILD_RANKS.includes(rank);
     const sample = rank === 'crosscurrent'
@@ -959,10 +1063,124 @@ function buildStatic() {
       : { suit: wild ? null : 'tide', rank };
     li.append(cardElement(sample));
     const text = el('div');
-    text.append(el('b', '', info.name), el('span', 'rule-points', `${info.points} pts`), el('div', '', info.help));
+    text.append(el('b', '', rankName(rank)), el('span', 'rule-points', `${ruleset.scoring.values[rank]} pts`), el('div', '', fillNames(info.help)));
     li.append(text);
     rules.append(li);
   }
+}
+
+// ---- 見た目と名称の切り替え ----
+
+function applyLook() {
+  document.documentElement.dataset.look = app.look;
+  document.querySelector('meta[name="theme-color"]').content = LOOKS[app.look].themeColor;
+  applyCardColors(document.documentElement, app.overrides.colors);
+}
+
+// ---- テーマ ----
+
+// テーマのデザインで、今の見た目と名称を置き換える
+function applyDesign(design) {
+  app.look = design.look;
+  app.names = design.names;
+  app.overrides = { colors: design.colors, nameOverrides: design.nameOverrides };
+  nameStore.set(LOOK_KEY, app.look);
+  nameStore.set(NAMES_KEY, app.names);
+  nameStore.set(DESIGN_KEY, JSON.stringify(app.overrides));
+  applyLook();
+  renderNames();
+}
+
+function renderThemeSelects() {
+  const activeId = themeStore.active().id;
+  for (const id of ['themeSelect', 'lobbyThemeSelect']) {
+    const select = $(id);
+    select.replaceChildren(...themeStore.list().map((theme) => {
+      const option = el('option', '', theme.name);
+      option.value = theme.id;
+      return option;
+    }));
+    select.value = activeId;
+  }
+}
+
+// CPU戦の待合にいるときは、次の対局のルールも合わせる
+function syncRoomRuleset() {
+  const { room } = app;
+  if (!room?.solo || room.status !== 'lobby') return;
+  if (room.seats.filter((s) => s.kind === 'human').length > 1) return;
+  send({ t: 'setRuleset', ruleset: themeStore.active().ruleset });
+}
+
+function selectTheme(id) {
+  const theme = themeStore.setActive(id);
+  applyDesign(theme.design);
+  renderThemeSelects();
+  syncRoomRuleset();
+}
+
+// 札の見本を、編集中のデザインの名前で作る
+function previewCards(design) {
+  app.previewNames = resolveNames(design);
+  try {
+    return [
+      cardElement({ suit: 'tide', rank: 7 }),
+      cardElement({ suit: 'lamp', rank: 'surge' }),
+      cardElement({ suit: null, suits: ['reed', 'shell'], rank: 'crosscurrent' }),
+      cardElement({ suit: null, rank: 'maelstrom' }),
+    ];
+  } finally {
+    app.previewNames = null;
+  }
+}
+
+const themeEditor = createThemeEditor({
+  dialog: $('themeDialog'),
+  store: themeStore,
+  previewCards,
+  onSaved(theme, persisted) {
+    selectTheme(theme.id);
+    if (!persisted) setNotice("This browser couldn't save the theme. It lasts until you close the page.");
+  },
+  onDeleted() {
+    selectTheme(themeStore.active().id);
+  },
+});
+
+function renderStyleDialog() {
+  const toOptions = (choices) => Object.entries(choices).map(([value, { label }]) => ({ value, label }));
+  renderChoice($('lookChoice'), toOptions(LOOKS), app.look, (value) => {
+    app.look = value;
+    nameStore.set(LOOK_KEY, value);
+    applyLook();
+    renderStyleDialog();
+  });
+  renderChoice($('namesChoice'), toOptions(NAME_SETS), app.names, (value) => {
+    app.names = value;
+    nameStore.set(NAMES_KEY, value);
+    renderNames();
+    renderStyleDialog();
+  });
+  $('stylePreview').replaceChildren(
+    cardElement({ suit: 'tide', rank: 7 }),
+    cardElement({ suit: 'lamp', rank: 'surge' }),
+    cardElement({ suit: null, suits: ['reed', 'shell'], rank: 'crosscurrent' }),
+    cardElement({ suit: null, rank: 'maelstrom' }),
+  );
+}
+
+// 対局の途中でも、表示中の名前をすべて新しいものに置き換える
+function renderNames() {
+  renderRules();
+  rebuildLog();
+  if (!app.game || $('table').hidden) return;
+  $('discard').dataset.top = '';
+  renderTable([], null);
+  renderResult();
+}
+
+function buildStatic() {
+  renderRules();
 
   const bar = $('stampBar');
   STAMPS.forEach((text, id) => {
@@ -979,7 +1197,14 @@ function buildStatic() {
 
 function bindEvents() {
   $('soloBtn').addEventListener('click', () => {
-    send({ t: 'create', name: playerName(), cpu: app.soloCpu, difficulty: app.soloDifficulty, autoStart: true });
+    send({
+      t: 'create',
+      name: playerName(),
+      cpu: app.soloCpu,
+      difficulty: app.soloDifficulty,
+      autoStart: true,
+      ruleset: themeStore.active().ruleset,
+    });
   });
   $('createBtn').addEventListener('click', () => send({ t: 'create', name: playerName() }));
   const join = () => {
@@ -1007,7 +1232,16 @@ function bindEvents() {
   for (const button of document.querySelectorAll('[data-add-cpu]')) {
     button.addEventListener('click', () => send({ t: 'addCpu', difficulty: button.dataset.addCpu }));
   }
-  $('startBtn').addEventListener('click', () => send({ t: 'start' }));
+  $('startBtn').addEventListener('click', () => {
+    syncRoomRuleset();
+    send({ t: 'start' });
+  });
+  for (const id of ['themeSelect', 'lobbyThemeSelect']) {
+    $(id).addEventListener('change', (e) => selectTheme(e.target.value));
+  }
+  for (const button of document.querySelectorAll('[data-edit-theme]')) {
+    button.addEventListener('click', () => themeEditor.open(themeStore.active().id));
+  }
   $('lobbyLeaveBtn').addEventListener('click', () => send({ t: 'leave' }));
 
   const draw = () => {
@@ -1051,9 +1285,19 @@ function bindEvents() {
   });
 
   for (const button of document.querySelectorAll('[data-open-rules]')) {
-    button.addEventListener('click', () => $('rulesDialog').showModal());
+    button.addEventListener('click', () => {
+      renderRules();
+      $('rulesDialog').showModal();
+    });
   }
   $('rulesClose').addEventListener('click', () => $('rulesDialog').close());
+  for (const button of document.querySelectorAll('[data-open-style]')) {
+    button.addEventListener('click', () => {
+      renderStyleDialog();
+      $('styleDialog').showModal();
+    });
+  }
+  $('styleClose').addEventListener('click', () => $('styleDialog').close());
 
   // Escで閉じられると結果を見失うので、結果ダイアログだけは閉じさせない
   $('resultDialog').addEventListener('cancel', (e) => e.preventDefault());
@@ -1065,9 +1309,11 @@ function bindEvents() {
 }
 
 function init() {
+  applyLook();
   buildStatic();
   bindEvents();
   renderHomeChoices();
+  renderThemeSelects();
   $('nameInput').value = nameStore.get(NAME_KEY) ?? '';
   const invited = LOCAL_MODE ? null : new URLSearchParams(location.search).get('room');
   if (invited) $('codeInput').value = invited.toUpperCase().slice(0, 5);

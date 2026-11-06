@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script src="./boot.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14284b">
-<title>Tidelight</title>
+<title>Sano</title>
 <meta name="description" content="A card game set in a harbor at night. Match the color or the number and play every card in your hand. Free to play in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -135,7 +136,7 @@
 <main id="home" class="screen" hidden>
   <svg class="home-lamp" aria-hidden="true"><use href="#s-lamp"/></svg>
   <header class="home-title">
-    <h1>Tidelight</h1>
+    <h1>Sano</h1>
     <p>Match the color or the number. <br>Play every card in your hand.</p>
   </header>
 
@@ -155,6 +156,13 @@
         <legend>Difficulty</legend>
         <div class="choice-row" id="difficulty"></div>
       </fieldset>
+      <div class="theme-row">
+        <label class="field">
+          <span>Theme</span>
+          <select id="themeSelect"></select>
+        </label>
+        <button data-edit-theme type="button">Edit</button>
+      </div>
       <button id="soloBtn" class="primary" type="button">Start game</button>
     </section>
 
@@ -171,7 +179,10 @@
     </section>
 
     <p id="homeNotice" class="notice" role="alert" hidden></p>
-    <button class="text-btn" data-open-rules type="button">How to play</button>
+    <div class="home-links">
+      <button class="text-btn" data-open-rules type="button">How to play</button>
+      <button class="text-btn" data-open-style type="button">Style</button>
+    </div>
   </div>
 </main>
 
@@ -179,7 +190,7 @@
   <div class="lobby-sheet">
     <h1 data-online-only>Room <span id="lobbyCode" class="code"></span></h1>
     <h1 data-local-only>Set up the next game</h1>
-    <p class="lobby-share" data-online-only>
+    <p id="lobbyShare" class="lobby-share" data-online-only>
       <span>Send the code or invite link so friends can join.</span>
       <button id="copyLinkBtn" type="button">Copy invite link</button>
     </p>
@@ -192,7 +203,17 @@
         <button data-add-cpu="normal" type="button">Normal</button>
         <button data-add-cpu="hard" type="button">Hard</button>
       </div>
-      <fieldset class="choice">
+      <div id="lobbyTheme" class="lobby-theme" hidden>
+        <div class="theme-row">
+          <label class="field">
+            <span>Theme</span>
+            <select id="lobbyThemeSelect"></select>
+          </label>
+          <button data-edit-theme type="button">Edit</button>
+        </div>
+        <p id="lobbyThemeNote" class="notice-quiet"></p>
+      </div>
+      <fieldset id="targetField" class="choice">
         <legend>Points to win</legend>
         <div class="choice-row" id="targetChoice"></div>
       </fieldset>
@@ -202,6 +223,7 @@
     <p id="lobbyNotice" class="notice" role="alert" hidden></p>
     <div class="lobby-foot">
       <button class="text-btn" data-open-rules type="button">How to play</button>
+      <button class="text-btn" data-open-style type="button">Style</button>
       <button class="text-btn" id="lobbyLeaveBtn" type="button">Back to start</button>
     </div>
   </div>
@@ -215,6 +237,7 @@
     <button class="text-btn" id="stampToggle" type="button" aria-expanded="false" hidden>Say</button>
     <button class="text-btn" id="logToggle" type="button" aria-expanded="false">Log</button>
     <button class="text-btn" data-open-rules type="button">How to play</button>
+    <button class="text-btn" data-open-style type="button">Style</button>
     <button class="text-btn" id="leaveBtn" type="button">Leave</button>
   </div>
   <div id="stampBar" class="stamp-bar" hidden></div>
@@ -283,15 +306,47 @@
   </div>
 </dialog>
 
+<dialog id="styleDialog" class="sheet style">
+  <h2 tabindex="-1" autofocus>Style</h2>
+  <p>These only change how the game looks. The rules stay the same.</p>
+  <fieldset class="choice">
+    <legend>Table design</legend>
+    <div class="choice-row" id="lookChoice"></div>
+  </fieldset>
+  <fieldset class="choice">
+    <legend>Card names</legend>
+    <div class="choice-row" id="namesChoice"></div>
+  </fieldset>
+  <div id="stylePreview" class="style-preview" aria-label="Sample cards"></div>
+  <button id="styleClose" class="primary" type="button">Close</button>
+</dialog>
+
+<dialog id="themeDialog" class="sheet style theme-editor">
+  <h2 tabindex="-1" autofocus>Edit theme</h2>
+  <div data-editor-body></div>
+  <div class="editor-foot">
+    <p data-editor-summary class="editor-summary" role="status"></p>
+    <ul data-editor-problems class="editor-problems" hidden></ul>
+    <div class="dialog-row">
+      <button data-editor-save class="primary" type="button">Save</button>
+      <button data-editor-save-new type="button">Save as new</button>
+    </div>
+    <div class="editor-links">
+      <button data-editor-cancel class="text-btn" type="button">Cancel</button>
+      <button data-editor-delete class="text-btn" type="button">Delete theme</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="rulesDialog" class="sheet rules">
   <h2 tabindex="-1" autofocus>How to play</h2>
   <p>Everyone starts with 7 cards. On your turn, play a card that matches the <b>color or the number</b> on the table. If you can't, draw 1 card. You can play that card right away if it fits.</p>
   <h3>Chains</h3>
-  <p>You can play matching numbers, or matching Calm, Turnback, or Surge cards, together even when their colors differ. Only the first card has to fit the table. The last card you pick sets the next color, and effects add up for each card.</p>
+  <p id="rulesChains"></p>
   <h3>Special cards</h3>
   <ul id="rulesCards" class="rules-cards"></ul>
   <h3>Scoring</h3>
-  <p>The first player to empty their hand scores the points left in everyone else's hand. Number cards are worth their number, and special cards are worth the points listed above. Going out with a chain adds 20 points. If you go out on a draw attack, the other player draws before the points are counted.</p>
+  <p id="rulesScoring"></p>
   <p>The first player to reach the target score wins the game.</p>
   <button id="rulesClose" class="primary" type="button">Close</button>
 </dialog>

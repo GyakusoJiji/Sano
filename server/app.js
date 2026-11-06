@@ -7,6 +7,8 @@ import { WebSocketServer } from 'ws';
 import { RoomManager } from './room.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
+// ルールの定義は画面側でも使うので、これだけ server/ から配信する
+const SHARED_FILE = fileURLToPath(new URL('./ruleset.js', import.meta.url));
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -30,6 +32,7 @@ function loadStaticFiles() {
     const type = TYPES[extname(name)];
     if (type) files.set(`/${name}`, { body: readFileSync(join(PUBLIC_DIR, name)), type });
   }
+  files.set('/ruleset.js', { body: readFileSync(SHARED_FILE), type: TYPES['.js'] });
   files.set('/', files.get('/index.html'));
   return files;
 }

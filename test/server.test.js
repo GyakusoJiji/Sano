@@ -5,6 +5,7 @@ import WebSocket from 'ws';
 import { createApp } from '../server/app.js';
 import { chooseMove } from '../server/ai.js';
 import { sanitizeName } from '../server/room.js';
+import { DEFAULT_RULESET, SPECIAL_RANKS } from '../server/ruleset.js';
 
 const FAST = {
   cpuMinMs: 1,
@@ -79,6 +80,44 @@ test('静的ファイルとヘルスチェック、パス外へのアクセス�
       const res = await fetch(`${base}${path}`);
       assert.equal(res.status, 404, path);
     }
+  });
+});
+
+test('画面が使うルールの定義を配信し、テーマのルールでCPU戦を始められる', async () => {
+  await withServer(async ({ port }) => {
+    const shared = await fetch(`http://127.0.0.1:${port}/ruleset.js`);
+    assert.equal(shared.status, 200);
+    assert.match(shared.headers.get('content-type'), /text\/javascript/);
+    assert.match(await shared.text(), /export function validateRuleset/);
+
+    // 実際の WebSocket の上限を通ることも確かめる
+    const ruleset = structuredClone(DEFAULT_RULESET);
+    ruleset.scoring.target = 10000;
+    ruleset.scoring.penaltyMultiplier = 4.5;
+    for (const rank of SPECIAL_RANKS) {
+      ruleset.scoring.values[rank] = 200;
+      ruleset.cards[rank].enabled = false;
+    }
+    const me = new Client(port);
+    await me.opened;
+    me.send({
+      t: 'create', name: 'x'.repeat(12), cpu: 5, difficulty: 'hard', autoStart: true, ruleset,
+    });
+    const started = await me.waitFor((m) => m.t === 'state' || m.t === 'error');
+    assert.equal(started.t, 'state', started.message);
+    assert.equal(started.game.target, 10000);
+    assert.equal(started.room.solo, true);
+    assert.ok(started.game.hand.every((c) => typeof c.rank === 'number'));
+
+    const bad = new Client(port);
+    await bad.opened;
+    bad.send({
+      t: 'create', name: 'B', cpu: 1, autoStart: true, ruleset: { ...ruleset, cards: {} },
+    });
+    const rejected = await bad.waitFor((m) => m.t === 'error');
+    assert.equal(rejected.code, 'bad_ruleset');
+    me.close();
+    bad.close();
   });
 });
 

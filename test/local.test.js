@@ -10,7 +10,7 @@ import { randomHex, randomInt } from '../server/random.js';
 import { build } from '../scripts/build-fvtools.mjs';
 
 const FAST = { cpuMinMs: 1, cpuMaxMs: 2 };
-const SAVE_KEY = 'tidelight.game.v1';
+const SAVE_KEY = 'sano.game.v1';
 
 function memoryStorage() {
   const map = new Map();
@@ -182,7 +182,7 @@ test('画面に出る文字列に日本語が混ざっていない', () => {
     .replace(/(^|\s)\/\/.*$/gm, '$1');
   const root = new URL('../', import.meta.url);
   const consoleOutput = /console\.(error|warn|log)\(.*$/gm;
-  for (const file of ['public/index.html', 'public/app.js', 'public/style.css', 'server/engine.js', 'server/room.js', 'server/local.js', 'server/ai.js', 'server/app.js']) {
+  for (const file of ['public/index.html', 'public/app.js', 'public/themes.js', 'public/theme-store.js', 'public/theme-editor.js', 'public/boot.js', 'public/style.css', 'server/engine.js', 'server/ruleset.js', 'server/room.js', 'server/local.js', 'server/ai.js', 'server/app.js']) {
     const code = stripComments(readFileSync(new URL(file, root), 'utf8')).replace(consoleOutput, '');
     // 保存データの検証エラーは利用者に見せない開発者向けの内部メッセージ
     const lines = code.split('\n').filter((line) => JAPANESE.test(line) && !line.includes('new Error('));
@@ -191,14 +191,17 @@ test('画面に出る文字列に日本語が混ざっていない', () => {
 });
 
 test('公開用ビルドは静的ファイルだけで完結し、サーバーや Node.js に依存しない', () => {
-  const out = mkdtempSync(join(tmpdir(), 'tidelight-build-'));
+  const out = mkdtempSync(join(tmpdir(), 'sano-build-'));
   try {
     const { outDir, version } = build(join(out, 'site'));
     const html = readFileSync(join(outDir, 'index.html'), 'utf8');
     assert.match(html, /<html lang="en" data-mode="local">/);
     assert.match(html, /Content-Security-Policy/);
-    for (const name of ['style.css', 'icon.svg', 'app.js']) {
+    for (const name of ['boot.js', 'style.css', 'icon.svg', 'app.js']) {
       assert.ok(html.includes(`"./${version}/${name}"`), name);
+      assert.ok(existsSync(join(outDir, version, name)), name);
+    }
+    for (const name of ['ruleset.js', 'theme-store.js', 'theme-editor.js']) {
       assert.ok(existsSync(join(outDir, version, name)), name);
     }
     assert.equal(/(src|href)="\/[^/]/.test(html), false, 'ルート相対のパスが残っている');

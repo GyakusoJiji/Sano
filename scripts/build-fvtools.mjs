@@ -1,4 +1,4 @@
-// fvtools.com/tidelight/ に置く静的ファイル一式を作る(サーバー不要のCPU戦専用)。
+// fvtools.com/sano/ に置く静的ファイル一式を作る(サーバー不要のCPU戦専用)。
 // FTP 同期は「サイズが同じファイルを飛ばす」ので、中身のハッシュを付けたフォルダへ入れて更新漏れを防ぐ。
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCES = [
-  'public/app.js', 'public/style.css', 'public/icon.svg',
-  'server/local.js', 'server/room.js', 'server/engine.js', 'server/ai.js', 'server/random.js',
+  'public/app.js', 'public/themes.js', 'public/theme-store.js', 'public/theme-editor.js',
+  'public/boot.js', 'public/style.css', 'public/icon.svg',
+  'server/local.js', 'server/room.js', 'server/engine.js', 'server/ruleset.js', 'server/ai.js', 'server/random.js',
 ];
 const CSP = "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; base-uri 'none'; form-action 'none'";
 
@@ -29,7 +30,7 @@ export function build(outDir = join(root, 'dist-fvtools')) {
   let html = readFileSync(join(root, 'public/index.html'), 'utf8');
   html = replaceOnce(html, '<html lang="en">', '<html lang="en" data-mode="local">');
   html = replaceOnce(html, '<meta charset="utf-8">', `<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="${CSP}">`);
-  for (const name of ['style.css', 'icon.svg', 'app.js']) {
+  for (const name of ['boot.js', 'style.css', 'icon.svg', 'app.js']) {
     html = replaceOnce(html, `"./${name}"`, `"./${version}/${name}"`);
   }
   writeFileSync(join(outDir, 'index.html'), html);

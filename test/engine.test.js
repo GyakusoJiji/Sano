@@ -327,7 +327,7 @@ test('水先: 色違いの札を1枚連れて出すと、その札の色と効�
 test('水先: 特殊札は連れて出せず、連れないこともできる', () => {
   const hands = () => [[card(1, 'tide', 'pilot'), card(2, null, 'compass'), card(8, 'lamp', 3), card(7, 'lamp', 4)], [filler(3)], [filler(4)]];
   const bad = setup({ hands: hands() });
-  assert.throws(() => playCards(bad, 0, [1, 2], { suit: 'tide' }), /Pilot/);
+  assert.throws(() => playCards(bad, 0, [1, 2], { suit: 'tide' }), /can't bring/);
   assert.throws(() => playCards(bad, 0, [1, 8, 7]), /only one/);
   assert.equal(bad.hands[0].length, 4);
   const alone = setup({ hands: hands() });

@@ -1,4 +1,4 @@
-# Tidelight
+# Sano
 
 色か数字を合わせて札を出しきる、夜の港のカードゲームです。画面の表示は英語です。ブラウザだけで、CPUとも友だちとも遊べます(2〜6人)。
 札の構成・世界観・図柄はすべてこのプロジェクトのオリジナルです。
@@ -47,14 +47,51 @@ npm test         # ルール・CPU・サーバーのテスト
 | Phantom | 2枚 | 数字札と Spirit を除くどの札にも化ける。化けた札の条件で出す | 50 |
 | Spirit | 2枚 | 最後の1枚なら攻撃中でも出して上がれる。持ったまま誰かが上がると、数字札と Phantom 以外の失点が消える | 0 |
 
+上の枚数と点数は標準ルール(テーマ Standard)のものです。
+
+## テーマ(CPU戦のカスタムルール)
+
+CPU戦では、ルールと札の構成、デザインの組み合わせをテーマとして保存できます。テーマはホーム画面で選び、**Edit** から編集します。友だち対戦の部屋は標準ルールのままです。
+
+| 区分 | 変更できる内容 |
+|---|---|
+| Scoring | 終了点数(10〜10000)、上がった人の加点倍率(0.5〜5倍)、連続出しのボーナス(0〜500点)、残り札の減点倍率(0〜5倍) |
+| Cards | 数字ごとの枚数と共通の色数、特殊札ごとの採否、枚数(0〜8)、色数(1〜4)、点数(0〜200) |
+| Design | Table design、Card names、各色の札の色、札名と色名の自由編集(10文字以内) |
+
+- 得点は、上がった人に `残り札の合計 × 加点倍率 + 連続出しボーナス` を加え、ほかの人から `自分の残り札 × 減点倍率` を引きます。得点はマイナスにもなります。
+- 対局は、誰かの得点が終了点数に届くか、終了点数と同じ点数だけマイナスになると終わります。マイナスで終わったときは、最高得点の人が勝者です。
+- 色数を N にすると、Tide・Lamp・Reed・Shell の先頭から N 色を使います。色を選ぶ札の選択肢は、山札に入っている色だけです。
+- 山札は43〜400枚で、数字札が1枚以上必要です。
+- 組み込みテーマの Standard と Simple は上書きできません。編集後は **Save as new** で別のテーマとして保存します。
+- テーマはブラウザの localStorage に保存され、ほかの端末には引き継がれません。ルールは対局の開始時に固定されます。
+
+## 見た目とカード名の切り替え
+
+ゲーム内の **Style** から、いつでも切り替えられます(対局中も可)。選択はブラウザごとに保存され、ルールや対戦相手の画面には影響しません。テーマを選ぶと、そのテーマのデザインで上書きされます。Style での変更はテーマには保存されません。
+
+| 種類 | 選択肢 |
+|---|---|
+| Table design | Night Harbor(既定)・Ember Dusk・Sea Glass |
+| Card names | Harbor(既定)・Sailor's Lore・Plain |
+
+上のルール表の札名は Harbor のものです。
+
+- **カード名を足す:** `public/themes.js` の `NAME_SETS` に1セット追加します。全17種の札名は10文字以内にしてください(`test/themes.test.js` が確認します)。
+- **デザインを足す:** `public/themes.js` の `LOOKS` に追加し、`public/style.css` の `html[data-look="..."]` で色を定義します。
+
 ## 構成
 
 ```
 server/engine.js  ルール本体(通信にも時間にも依存しない)
+server/ruleset.js 変更できるルールと札構成の定義と検証(画面側でも使う)
 server/ai.js      CPUの思考(弱い・普通・強い)。プレイヤーと同じ公開情報だけで判断する
 server/room.js    部屋・席・持ち時間・切断時の処理
 server/app.js     HTTP配信とWebSocketの入口
 public/           ブラウザ側(ビルド不要)
+public/themes.js  画面デザインとカード名のセット
+public/theme-store.js   テーマの検証と保存
+public/theme-editor.js  テーマの編集画面
 test/             テスト
 ```
 
@@ -62,10 +99,10 @@ test/             テスト
 
 ## fvtools.com に公開する(サーバー不要のCPU戦)
 
-`https://fvtools.com/tidelight/` には、ブラウザだけで動くCPU戦を静的ファイルで置きます。対局の途中経過はブラウザの localStorage に保存され、ページを開き直すと続きから遊べます。友だちと遊ぶ機能はサーバーが必要なので、この版では表示しません。
+`https://fvtools.com/sano/` には、ブラウザだけで動くCPU戦を静的ファイルで置きます。対局の途中経過はブラウザの localStorage に保存され、ページを開き直すと続きから遊べます。友だちと遊ぶ機能はサーバーが必要なので、この版では表示しません。
 
 1. このリポジトリで `npm run build:fvtools` (出力は `dist-fvtools/`)
-2. FVToolsHP リポジトリで `.\deploy.ps1 -SkipPages` (FTP で `fvtools.com/tidelight` へ同期)
+2. FVToolsHP リポジトリで `.\deploy.ps1 -SkipPages` (FTP で `fvtools.com/sano` へ同期)
 
 ファイルは中身のハッシュを付けたフォルダ (`dist-fvtools/v<ハッシュ>/`) に入ります。同期はサーバー側のファイルを消さないので、古いフォルダは残りますが動作には影響しません。
 
@@ -73,7 +110,7 @@ test/             テスト
 
 WebSocket を使う常時起動のプロセスが必要です。Render、Railway、Fly.io、VPS などで動かせます。Vercel のようなサーバーレス型には向きません。
 
-- **Docker で動かす場合:** `docker build -t tidelight . && docker run -p 3000:3000 tidelight`
+- **Docker で動かす場合:** `docker build -t sano . && docker run -p 3000:3000 sano`
 - **Node.js のサービスとして動かす場合:** ビルドコマンドは `npm ci`、起動コマンドは `npm start`、ヘルスチェックのパスは `/healthz`
 - **VPS の場合:** nginx や Caddy を前に置いて HTTPS にし、`/ws` の WebSocket を転送してください。ブラウザは HTTPS のページでは自動で `wss://` に接続します。
 
