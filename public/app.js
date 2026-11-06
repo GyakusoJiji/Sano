@@ -44,6 +44,10 @@ const NAME_KEY = 'sano.name';
 const LOOK_KEY = 'sano.look';
 const NAMES_KEY = 'sano.names';
 const DESIGN_KEY = 'sano.design';
+const DOUBLE_PICK_MS = 350;
+const DRAG_START_PX = 8;
+// 札の高さの半分以上、上へ動かしたら出す
+const DRAG_PLAY_RATIO = 0.5;
 
 // 公開用ビルドでは data-mode="local" になり、サーバーなしのCPU戦だけで動く
 const LOCAL_MODE = document.documentElement.dataset.mode === 'local';
@@ -113,6 +117,9 @@ const app = {
   names: initialNames,
   overrides: savedOverrides(initialLook, initialNames),
   previewNames: null,
+  drag: null,
+  dragMoved: false,
+  lastPick: null,
   logEntries: [],
   reduceMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
 };
@@ -551,6 +558,8 @@ function canAddToSelection(card) {
 function renderHand() {
   const { game } = app;
   const box = $('hand');
+  // 札を作り直すと元の要素がなくなるので、途中のドラッグは取りやめる
+  endCardDrag();
   const focusedId = document.activeElement?.dataset?.cardId;
   box.replaceChildren();
   const mine = isMyTurn();
@@ -569,10 +578,15 @@ function renderHand() {
     }
     node.setAttribute('aria-pressed', String(order >= 0));
     if (mine && order < 0 && !selectable) node.setAttribute('aria-disabled', 'true');
-    node.addEventListener('click', () => onCardClick(card));
-    node.addEventListener('dblclick', () => {
-      if (app.selection.includes(card.id)) commitPlay();
+    node.addEventListener('click', () => {
+      // ドラッグの終わりに届くクリックは、札の選択として扱わない
+      if (app.dragMoved) {
+        app.dragMoved = false;
+        return;
+      }
+      onCardClick(card);
     });
+    node.addEventListener('pointerdown', (event) => startCardDrag(event, card, node));
     box.append(node);
     if (String(card.id) === focusedId) node.focus();
   }
@@ -593,8 +607,91 @@ function layoutHand() {
   box.style.overflowX = (cards * cardWidth + (cards - 1) * overlap > width) ? 'auto' : 'visible';
 }
 
+// 札を出す候補に入れる。今は出せない札なら false を返す
+function pickForPlay(card) {
+  if (app.selection.includes(card.id)) return true;
+  if (canAddToSelection(card)) app.selection.push(card.id);
+  else if (app.game.legal.includes(card.id)) app.selection = [card.id];
+  else return false;
+  return true;
+}
+
+// ダブルクリックと上方向へのドラッグの共通の入口。Play ボタンと同じ流れで出す
+function playCardNow(card) {
+  if (!isMyTurn() || !pickForPlay(card)) return;
+  renderHand();
+  renderActions();
+  commitPlay();
+}
+
+function canDragCard(card) {
+  return isMyTurn() && (app.selection.includes(card.id) || canAddToSelection(card) || app.game.legal.includes(card.id));
+}
+
+function startCardDrag(event, card, node) {
+  app.dragMoved = false;
+  if (event.button !== 0 || !canDragCard(card)) return;
+  endCardDrag();
+  const drag = {
+    id: event.pointerId, startX: event.clientX, startY: event.clientY, node, ghost: null, ready: false,
+  };
+  app.drag = drag;
+  node.setPointerCapture(event.pointerId);
+
+  const onMove = (e) => {
+    if (app.drag !== drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.ghost) {
+      if (Math.hypot(dx, dy) < DRAG_START_PX) return;
+      const rect = node.getBoundingClientRect();
+      drag.ghost = cardElement(card);
+      drag.ghost.classList.add('drag-ghost');
+      drag.ghost.setAttribute('aria-hidden', 'true');
+      drag.ghost.style.left = `${rect.left}px`;
+      drag.ghost.style.top = `${rect.top}px`;
+      document.body.append(drag.ghost);
+      node.classList.add('is-drag-source');
+      app.dragMoved = true;
+    }
+    drag.ghost.style.transform = `translate(${dx}px, ${dy}px)`;
+    drag.ready = -dy >= node.offsetHeight * DRAG_PLAY_RATIO && -dy > Math.abs(dx);
+    drag.ghost.classList.toggle('will-play', drag.ready);
+  };
+  const onUp = (e) => {
+    if (app.drag !== drag || e.pointerId !== drag.id) return;
+    const { ready } = drag;
+    endCardDrag();
+    // クリックが届かなかったときに、次の操作まで無視し続けないようにする
+    setTimeout(() => { app.dragMoved = false; }, 0);
+    if (ready) playCardNow(card);
+  };
+  const onCancel = (e) => {
+    if (app.drag === drag && e.pointerId === drag.id) endCardDrag();
+  };
+  node.addEventListener('pointermove', onMove);
+  node.addEventListener('pointerup', onUp);
+  node.addEventListener('pointercancel', onCancel);
+}
+
+function endCardDrag() {
+  const { drag } = app;
+  if (!drag) return;
+  app.drag = null;
+  drag.ghost?.remove();
+  drag.node.classList.remove('is-drag-source');
+}
+
 function onCardClick(card) {
   if (!isMyTurn()) return;
+  // 同じ札を続けて2回押したら、そのまま出す
+  const now = performance.now();
+  const isDouble = app.lastPick?.id === card.id && now - app.lastPick.time <= DOUBLE_PICK_MS;
+  app.lastPick = isDouble ? null : { id: card.id, time: now };
+  if (isDouble) {
+    playCardNow(card);
+    return;
+  }
   const index = app.selection.indexOf(card.id);
   if (index === 0) app.selection = [];
   else if (index > 0) app.selection.splice(index, 1);
