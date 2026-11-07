@@ -5,6 +5,7 @@ import {
   phantomOptions, RuleError, viewFor, CHAIN_FINISH_BONUS, DECK_SIZE,
 } from '../server/engine.js';
 import { chooseMove } from '../server/ai.js';
+import { DEFAULT_RULESET } from '../server/ruleset.js';
 
 function seededRandInt(seed) {
   let s = seed >>> 0;
@@ -19,11 +20,18 @@ function seededRandInt(seed) {
 
 const card = (id, suit, rank) => ({ id, suit, rank });
 
+// 得点の検証は、上がった人が残り札を得る方式で行う
+const COLLECTING = structuredClone(DEFAULT_RULESET);
+COLLECTING.scoring.method = 'points';
+COLLECTING.scoring.penaltyMultiplier = 0;
+
 // 手札と場を指定した状態を作る
 function setup({
   players = 3, hands, suit = 'tide', rank = 5, pending = 0, stackable = true, attacker = null, current = 0, direction = 1,
 }) {
-  const { state } = createGame({ playerCount: players, target: 200, randInt: seededRandInt(1) });
+  const { state } = createGame({
+    playerCount: players, ruleset: COLLECTING, target: 200, randInt: seededRandInt(1),
+  });
   state.hands = hands;
   state.activeSuit = suit;
   state.activeRank = rank;

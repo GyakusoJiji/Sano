@@ -380,6 +380,7 @@ test('山札の枚数と数字札の条件を検証し、余分な項目は取�
 
 test('上がりの加点倍率・減点倍率・連続出しボーナスが得点に反映される', () => {
   const ruleset = make((r) => {
+    r.scoring.method = 'points';
     r.scoring.winMultiplier = 1.5;
     r.scoring.penaltyMultiplier = 0.5;
     r.scoring.chainBonus = 7;
@@ -402,13 +403,13 @@ test('上がりの加点倍率・減点倍率・連続出しボーナスが得�
   assert.deepEqual(state.scores, [54, -13, -3]); // 得点はマイナスにもなる
 });
 
-test('既定のルールでは減点はなく、得点は従来どおり', () => {
-  const { state } = createGame({ playerCount: 2, randInt: seeded(2) });
+test('Simple のルールでは減点はなく、上がった人が残り札の点数を得る', () => {
+  const { state } = createGame({ playerCount: 2, ruleset: SIMPLE_RULESET, randInt: seeded(2) });
   setHands(state, [[card(1000, 'tide', 3)], [card(1001, null, 'maelstrom')]]);
   state.activeSuit = 'tide';
   state.activeRank = 1;
   playCards(state, 0, [1000]);
-  assert.deepEqual(state.scores, [30, 0]);
+  assert.deepEqual(state.scores, [50, 0]);
   assert.deepEqual(state.result.penalties, [0, 0]);
 });
 
@@ -428,6 +429,7 @@ test('札別の点数は船霊の計算でも守られ、終了点数で対局�
 
 test('減点で終了点数と同じだけマイナスになると対局が終わり、最高得点の人が勝つ', () => {
   const ruleset = make((r) => {
+    r.scoring.method = 'points';
     r.scoring.target = 100;
     r.scoring.penaltyMultiplier = 5;
     r.scoring.winMultiplier = 0.5;
@@ -450,13 +452,131 @@ test('減点で終了点数と同じだけマイナスになると対局が終�
 });
 
 test('通常の終了では、上がって終了点数に届いた人が勝者になる', () => {
-  const ruleset = make((r) => { r.scoring.target = 10; });
+  const ruleset = make((r) => {
+    r.scoring.method = 'points';
+    r.scoring.target = 10;
+  });
   const { state } = createGame({ playerCount: 2, ruleset, randInt: seeded(8) });
   setHands(state, [[card(1000, 'tide', 3)], [card(1001, 'tide', 8), card(1002, 'tide', 2)]]);
   state.activeSuit = 'tide';
   state.activeRank = 1;
   playCards(state, 0, [1000]);
   assert.equal(state.result.gameWinner, 0);
+});
+
+// ---- 得点法 ----
+
+test('組み込みの得点法は Simple が加点で、ほかは累計に足す方式', () => {
+  assert.equal(SIMPLE_RULESET.scoring.method, 'points');
+  assert.equal(SIMPLE_RULESET.scoring.penaltyMultiplier, 0);
+  for (const ruleset of [DEFAULT_RULESET, ROYALE_RULESET, ARBITRARY_RULESET]) {
+    assert.equal(ruleset.scoring.method, 'penalty');
+    assert.equal(ruleset.scoring.penaltyMultiplier, 1);
+    assert.deepEqual(valid(ruleset), ruleset);
+  }
+  assert.equal(randomCardSelection(ARBITRARY_RULESET, seeded(3)).scoring.method, 'penalty');
+});
+
+test('累計方式では上がれなかった人に残り札を足し、上がった人の点は変わらない', () => {
+  const ruleset = make((r) => {
+    r.scoring.penaltyMultiplier = 1.5;
+    r.scoring.winMultiplier = 3;
+    r.scoring.chainBonus = 100;
+    r.scoring.target = 1000;
+  });
+  const { state } = createGame({ playerCount: 3, ruleset, randInt: seeded(1) });
+  assert.equal(viewFor(state, 0).penaltyScoring, true);
+  state.scores = [5, 7, 9];
+  setHands(state, [
+    [card(1000, 'tide', 3), card(1001, 'lamp', 3)], // 連続出しで上がってもボーナスはない
+    [card(1002, null, 'compass')], // 20点の1.5倍
+    [card(1003, 'tide', 6)], // 6点の1.5倍
+  ]);
+  state.activeSuit = 'tide';
+  state.activeRank = 1;
+  playCards(state, 0, [1000, 1001]);
+  assert.equal(state.phase, 'roundEnd');
+  assert.deepEqual(state.result.penalties, [0, 30, 9]);
+  assert.equal(state.result.points, 0);
+  assert.equal(state.result.bonus, 0);
+  assert.deepEqual(state.scores, [5, 37, 18]);
+});
+
+test('累計方式では誰かが終了点数に届くと終わり、累計が最少の人が勝つ', () => {
+  const ruleset = make((r) => { r.scoring.target = 100; });
+  const { state } = createGame({ playerCount: 3, ruleset, randInt: seeded(2) });
+  state.scores = [60, 95, 40];
+  setHands(state, [
+    [card(1000, 'tide', 3)],
+    [card(1001, 'tide', 5)], // 100 に届く
+    [card(1002, 'tide', 1)],
+  ]);
+  state.activeSuit = 'tide';
+  state.activeRank = 1;
+  const events = playCards(state, 0, [1000]);
+  assert.equal(state.phase, 'gameOver');
+  assert.deepEqual(state.scores, [60, 100, 41]);
+  assert.equal(state.result.winner, 0); // 上がったのは席0
+  assert.equal(state.result.gameWinner, 2); // 勝者は累計が最少の席2
+  assert.equal(events.find((e) => e.type === 'gameOver').seat, 2);
+});
+
+test('累計方式で累計が同点なら、そのラウンドで上がった人が勝つ', () => {
+  const ruleset = make((r) => { r.scoring.target = 100; });
+  const { state } = createGame({ playerCount: 3, ruleset, randInt: seeded(2) });
+  state.scores = [30, 99, 30];
+  setHands(state, [[card(1000, 'tide', 0)], [card(1001, 'tide', 1)], [card(1002, 'tide', 3)]]);
+  state.current = 2;
+  state.activeSuit = 'tide';
+  state.activeRank = 1;
+  playCards(state, 2, [1002]);
+  assert.equal(state.phase, 'gameOver');
+  assert.deepEqual(state.scores, [30, 100, 30]);
+  assert.equal(state.result.gameWinner, 2);
+});
+
+test('累計方式ではマイナスになっても対局は終わらない', () => {
+  const ruleset = make((r) => { r.scoring.target = 100; });
+  const { state } = createGame({ playerCount: 2, ruleset, randInt: seeded(2) });
+  state.scores = [-150, 0];
+  setHands(state, [[card(1000, 'tide', 3)], [card(1001, 'tide', 5)]]);
+  state.activeSuit = 'tide';
+  state.activeRank = 1;
+  playCards(state, 0, [1000]);
+  assert.equal(state.phase, 'roundEnd');
+});
+
+test('得点法の検証: 無いものは加点として読み、不正な値と対局が終わらない倍率は拒否する', () => {
+  const old = make((r) => {
+    delete r.scoring.method;
+    r.scoring.penaltyMultiplier = 0;
+  });
+  assert.equal(valid(old).scoring.method, 'points');
+
+  assert.ok(validateRuleset(make((r) => { r.scoring.method = 'other'; })).errors.length > 0);
+  assert.ok(validateRuleset(make((r) => { r.scoring.penaltyMultiplier = 0; })).errors.length > 0);
+  assert.equal(valid(make((r) => {
+    r.scoring.method = 'points';
+    r.scoring.penaltyMultiplier = 0;
+  })).scoring.penaltyMultiplier, 0);
+});
+
+test('CPU は累計方式では累計の少ない人を先頭として扱う', () => {
+  const ruleset = make((r) => { r.cards.tempest.enabled = true; });
+  const { state } = createGame({ playerCount: 3, ruleset, randInt: seeded(2) });
+  setHands(state, [
+    [card(1000, null, 'tempest'), card(1003, 'reed', 1)],
+    [card(1001, 'reed', 2), card(1004, 'reed', 2)],
+    [card(1002, 'reed', 3), card(1005, 'reed', 3)],
+  ]);
+  state.current = 0;
+  state.activeSuit = 'lamp';
+  state.activeRank = 9;
+  state.scores = [50, 90, 10];
+  assert.equal(chooseMove(viewFor(state, 0), 'hard', seeded(1)).target, 2);
+
+  state.ruleset = SIMPLE_RULESET;
+  assert.equal(chooseMove(viewFor(state, 0), 'hard', seeded(1)).target, 1);
 });
 
 test('山札にない色は人の操作でも CPU でも選べない', () => {
@@ -578,9 +698,21 @@ test('極端な構成でも CPU 同士で対局を最後まで終えられる', 
       r.cards.crosscurrent.colors = 2;
     },
     重い減点: (r) => {
+      r.scoring.method = 'points';
       r.scoring.penaltyMultiplier = 5;
       r.scoring.winMultiplier = 0.5;
       r.scoring.chainBonus = 0;
+      for (const rank of SPECIAL_RANKS) r.scoring.values[rank] = 0;
+    },
+    上がった人の加点: (r) => {
+      r.scoring.method = 'points';
+      r.scoring.penaltyMultiplier = 0;
+    },
+    累計への重い加算: (r) => {
+      r.scoring.penaltyMultiplier = 5;
+    },
+    累計への軽い加算: (r) => {
+      r.scoring.penaltyMultiplier = 0.5;
       for (const rank of SPECIAL_RANKS) r.scoring.values[rank] = 0;
     },
     Phantomの化け先なし: (r) => {

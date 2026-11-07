@@ -38,7 +38,7 @@ const RANKS = {
   offload: { help: 'Give an opponent any 2 cards from your hand. The color stays the same. If that empties your hand, you go out.' },
   reckoning: { help: 'Name the next color and flip the top card of the deck. If it matches, everyone else draws 2. If not, you take that card and draw 1 more.' },
   spyglass: { help: "Choose the next color and an opponent. Everyone can see that opponent's hand until the end of their next turn." },
-  harbortax: { help: "Choose the next color. Take 20 points from the highest scorer. Nothing happens if you're already at the top or tied for it." },
+  harbortax: { help: "Choose the next color. Move 20 points in your favor, against the player in the lead. Nothing happens if you're already in the lead or tied for it." },
 };
 const WILD_RANKS = ['compass', 'tailwind', 'maelstrom', 'bore', 'tempest', 'strand', 'mooring', 'breakwater', 'rebound', 'mirage', 'phantom', 'spirit', ...EXTRA_RANKS];
 const CHAIN_RANKS = ['calm', 'turnback', 'surge'];
@@ -385,9 +385,12 @@ function renderLobby() {
   $('lobbyShare').hidden = !isDefaultRuleset(room.ruleset);
   $('targetField').hidden = room.solo;
   $('lobbyTheme').hidden = !(room.solo && humans === 1);
+  const goal = room.ruleset.scoring.method === 'penalty'
+    ? `Ends at ${room.target} points, lowest score wins`
+    : `First to ${room.target} points`;
   $('lobbyThemeNote').textContent = themeStore.active().randomCards
-    ? `First to ${room.target} points, with a random half of the special cards each game.`
-    : `First to ${room.target} points, with a deck of ${cardCount(buildDeck(room.ruleset).length)}.`;
+    ? `${goal}, with a random half of the special cards each game.`
+    : `${goal}, with a deck of ${cardCount(buildDeck(room.ruleset).length)}.`;
   renderThemeSelects();
   const list = $('seatList');
   list.replaceChildren();
@@ -448,7 +451,7 @@ function nextSeatIndex() {
 function renderTable(events, previous) {
   const { game, room } = app;
   document.documentElement.style.setProperty('--active-glow', `var(--glow-${game.activeSuit})`);
-  $('roundLabel').replaceChildren(`Round ${game.round}`, el('span', 'target-note', `, first to ${game.target}`));
+  $('roundLabel').replaceChildren(`Round ${game.round}`, el('span', 'target-note', game.penaltyScoring ? `, ends at ${game.target}` : `, first to ${game.target}`));
   const humanCount = room.seats.filter((s) => s.kind === 'human').length;
   $('stampToggle').hidden = humanCount < 2;
   if (humanCount < 2) $('stampBar').hidden = true;
@@ -1061,10 +1064,12 @@ function eventText(event) {
       return `${who} named ${suitName(event.suit)} and flipped ${cardName(event.card)}: ${event.hit ? 'a hit!' : 'a miss.'}`;
     case 'reveal': return `${event.seat === app.game?.you ? 'Your' : `${who}'s`} hand is revealed.`;
     case 'tax':
-      if (event.from === null) return `${who} took no points: nobody scored higher.`;
+      if (event.from === null) return `${who} moved no points: nobody was ahead.`;
+      if (app.game?.penaltyScoring) return `${who} passed ${event.amount} points to ${seatObject(event.from)}.`;
       return `${who} took ${event.amount} points from ${seatObject(event.from)}.`;
     case 'roundEnd':
       if (event.stalled) return `The turn limit was reached. ${who} had the fewest cards and took the round.`;
+      if (app.game?.penaltyScoring) return `${who} went out.`;
       return `${who} went out and scored ${event.points} points.`;
     case 'gameOver': return `${who} won the game.`;
     default: return '';
@@ -1173,11 +1178,14 @@ function renderResult() {
   const stakes = result.stakes > 1 ? ` Points were x${result.stakes}.` : '';
   const fell = result.gameOver && result.scores.some((score) => score <= -game.target)
     ? ` A score fell to -${game.target}, so the highest score wins.` : '';
-  $('resultDetail').textContent = `${stalled}+${result.points} points for ${seatObject(result.winner)}.${bonus}${stakes}${fell}`;
+  const reached = result.gameOver ? ` A score reached ${game.target}, so the lowest score wins.` : '';
+  $('resultDetail').textContent = game.penaltyScoring
+    ? `${stalled}Everyone else adds the points left in their hand.${stakes}${reached}`
+    : `${stalled}+${result.points} points for ${seatObject(result.winner)}.${bonus}${stakes}${fell}`;
 
   const rows = $('resultRows');
   rows.replaceChildren();
-  const order = room.seats.map((_, i) => i).sort((a, b) => result.scores[b] - result.scores[a]);
+  const order = room.seats.map((_, i) => i).sort((a, b) => (game.penaltyScoring ? result.scores[a] - result.scores[b] : result.scores[b] - result.scores[a]));
   for (const index of order) {
     const tr = el('tr', index === result.winner ? 'winner' : '');
     tr.append(el('td', '', index === game.you ? 'You' : room.seats[index].name));
@@ -1187,7 +1195,8 @@ function renderResult() {
     cardsCell.append(mini);
     if (result.hands[index].length) {
       const blessed = result.blessed?.[index] ? `${rankName('spirit')} canceled special-card points` : '';
-      const penalty = result.penalties?.[index] ? `lost ${result.penalties[index]} pts` : '';
+      const change = game.penaltyScoring ? 'added' : 'lost';
+      const penalty = result.penalties?.[index] ? `${change} ${result.penalties[index]} pts` : '';
       cardsCell.append(el('div', 'value', [`${result.values[index]} pts`, penalty, blessed].filter(Boolean).join(', ')));
     }
     tr.append(cardsCell, el('td', '', `${result.scores[index]} pts`));
@@ -1258,7 +1267,18 @@ function renderHomeChoices() {
 // 対局中や待合では部屋のルールを、それ以外では選んでいるテーマのルールを見せる
 const currentRuleset = () => app.room?.ruleset ?? themeStore.active().ruleset;
 
+function goalText({ scoring }) {
+  const target = app.room?.target ?? scoring.target;
+  return scoring.method === 'penalty'
+    ? `The game ends when anyone reaches ${target} points, and the lowest score wins.`
+    : `The first player to reach ${target} points wins the game.`;
+}
+
 function scoringText({ scoring }) {
+  if (scoring.method === 'penalty') {
+    const times = scoring.penaltyMultiplier === 1 ? '' : `, multiplied by ${scoring.penaltyMultiplier}`;
+    return `When a player empties their hand, everyone else adds the points left in their own hand to their score${times}. Number cards are worth their number, and special cards are worth the points listed above. If you go out on a draw attack, the other player draws before the points are counted.`;
+  }
   const multiplied = scoring.winMultiplier === 1 ? '' : `, multiplied by ${scoring.winMultiplier}`;
   const chain = scoring.chainBonus > 0 ? ` Going out with a chain adds ${scoring.chainBonus} points.` : '';
   const penalty = scoring.penaltyMultiplier > 0
@@ -1279,6 +1299,7 @@ function chainsText(ruleset) {
 function renderRules() {
   const ruleset = currentRuleset();
   $('rulesChains').textContent = chainsText(ruleset);
+  $('rulesGoal').textContent = goalText(ruleset);
   // 対局前は札が決まっていないので、対局ごとに半分になることを伝える
   const randomNote = !app.room && themeStore.active().randomCards
     ? ' This theme uses a random half of the cards listed above each game.' : '';

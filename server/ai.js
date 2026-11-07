@@ -141,8 +141,12 @@ function extraCardScore(view, effect, rest) {
     case 'offload': return rest.length <= 2 ? 200 : 16; // 全部渡せばそのまま上がれる
     case 'reckoning': return 2;
     case 'spyglass': return fewest <= 2 ? 6 : 1;
-    case 'harbortax':
-      return view.players[view.you].score < Math.max(...others.map((p) => p.score)) ? 14 : -20;
+    case 'harbortax': {
+      const mine = view.players[view.you].score;
+      const scores = others.map((p) => p.score);
+      const behind = view.penaltyScoring ? mine > Math.min(...scores) : mine < Math.max(...scores);
+      return behind ? 14 : -20;
+    }
     default: return 0;
   }
 }
@@ -185,8 +189,9 @@ function scoreOption(view, option) {
 function chooseTarget(view, difficulty, randInt) {
   const others = view.players.map((p, seat) => ({ ...p, seat })).filter((p) => p.seat !== view.you);
   if (difficulty === 'easy') return others[randInt(others.length)].seat;
-  // 上がりに近い相手を狙う。手札が同数なら点数の高い相手を選ぶ。
-  others.sort((a, b) => a.handCount - b.handCount || b.score - a.score);
+  // 上がりに近い相手を狙う。手札が同数なら、得点で先頭に近い相手を選ぶ。
+  const lead = view.penaltyScoring ? 1 : -1;
+  others.sort((a, b) => a.handCount - b.handCount || (a.score - b.score) * lead);
   return others[0].seat;
 }
 

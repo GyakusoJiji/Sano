@@ -1,6 +1,6 @@
 // テーマの編集画面。下書きを編集し、検証結果を常に表示して、問題がなければ保存する。
 import {
-  COLORED_RANKS, EXTRA_RANKS, FIXED_PAIRS, LIMITS, NUMBERS, SUITS, validateRuleset,
+  COLORED_RANKS, DEFAULT_RULESET, EXTRA_RANKS, FIXED_PAIRS, LIMITS, NUMBERS, SUITS, validateRuleset,
 } from './ruleset.js';
 import {
   LOOKS, NAME_SETS, RANK_FUNCTIONS, RANK_GROUPS,
@@ -8,6 +8,11 @@ import {
 import {
   applyCardColors, lowContrastSuits, MAX_CARD_NAME, MAX_THEME_NAME, resolveNames, validateDesign,
 } from './theme-store.js';
+
+const SCORING_CHOICES = {
+  points: { label: 'Score from other hands' },
+  penalty: { label: 'Add penalties' },
+};
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -136,8 +141,26 @@ export function createThemeEditor({
     return node;
   }
 
+  // 倍率の意味が方式で変わるので、減点倍率はその方式の標準に戻す。
+  // 隠れる欄に不正な値が残ると直せないので、そのときも標準に戻す
+  function setScoringMethod(method) {
+    const { scoring } = draft.ruleset;
+    const base = DEFAULT_RULESET.scoring;
+    scoring.method = method;
+    scoring.penaltyMultiplier = method === 'penalty' ? 1 : 0;
+    const { winMultiplier: win, chainBonus: chain } = LIMITS;
+    if (!(Number.isInteger(scoring.winMultiplier * 2) && scoring.winMultiplier >= win.min && scoring.winMultiplier <= win.max)) {
+      scoring.winMultiplier = base.winMultiplier;
+    }
+    if (!(Number.isInteger(scoring.chainBonus) && scoring.chainBonus >= chain.min && scoring.chainBonus <= chain.max)) {
+      scoring.chainBonus = base.chainBonus;
+    }
+    render();
+  }
+
   function scoringSection() {
     const { scoring } = draft.ruleset;
+    const penalty = scoring.method === 'penalty';
     const field = (label, key, limit, step) => labeled(label, numberInput({
       value: scoring[key],
       limit,
@@ -149,13 +172,26 @@ export function createThemeEditor({
       },
     }));
     const grid = el('div', 'editor-grid');
-    grid.append(
-      field('Points to win', 'target', LIMITS.target),
-      field("Winner's points multiplier", 'winMultiplier', LIMITS.winMultiplier, 0.5),
-      field('Chain finish bonus', 'chainBonus', LIMITS.chainBonus),
-      field('Penalty multiplier for cards left', 'penaltyMultiplier', LIMITS.penaltyMultiplier, 0.5),
-    );
-    return section('Scoring', grid, el('p', 'editor-note', 'The winner scores the points left in other hands. A penalty of 0 means nobody loses points. With a penalty, the game also ends when anyone falls to the same number of points below zero, and the highest score wins.'));
+    if (penalty) {
+      grid.append(
+        field('Game ends at', 'target', LIMITS.target),
+        field('Penalty multiplier for cards left', 'penaltyMultiplier', LIMITS.penaltyScoringMultiplier, 0.5),
+      );
+    } else {
+      grid.append(
+        field('Points to win', 'target', LIMITS.target),
+        field("Winner's points multiplier", 'winMultiplier', LIMITS.winMultiplier, 0.5),
+        field('Chain finish bonus', 'chainBonus', LIMITS.chainBonus),
+        field('Penalty multiplier for cards left', 'penaltyMultiplier', LIMITS.penaltyMultiplier, 0.5),
+      );
+    }
+    const note = penalty
+      ? 'When someone goes out, everyone else adds the points left in their own hand to their score. The game ends when anyone reaches the end score, and the lowest score wins.'
+      : 'The winner scores the points left in other hands. A penalty of 0 means nobody loses points. With a penalty, the game also ends when anyone falls to the same number of points below zero, and the highest score wins.';
+    const method = choiceButtons('Scoring method', SCORING_CHOICES, scoring.method, (value) => {
+      if (value !== scoring.method) setScoringMethod(value);
+    });
+    return section('Scoring', method, grid, el('p', 'editor-note', note));
   }
 
   function numbersBlock() {

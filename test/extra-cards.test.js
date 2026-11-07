@@ -23,6 +23,8 @@ const wild = (id, rank) => card(id, null, rank);
 
 const allExtras = () => {
   const ruleset = structuredClone(DEFAULT_RULESET);
+  ruleset.scoring.method = 'points';
+  ruleset.scoring.penaltyMultiplier = 0;
   for (const rank of EXTRA_RANKS) ruleset.cards[rank].enabled = true;
   return ruleset;
 };
@@ -470,6 +472,35 @@ test('Score Tax: 奪って終了点数に届いたら、そのラウンドの終
   playCards(state, 2, [4], {});
   assert.equal(state.phase, 'gameOver');
   assert.equal(state.result.gameWinner, 0);
+});
+
+test('Score Tax: 累計方式では、累計が最少の人に自分の累計から20点渡す', () => {
+  const state = game(4, [[wild(1, 'harbortax'), num(2)], [num(3)], [num(4)], [num(5)]]);
+  state.ruleset = structuredClone(DEFAULT_RULESET);
+  state.scores = [50, 30, 10, 10];
+  const events = playCards(state, 0, [1], { suit: 'lamp' });
+  assert.deepEqual(state.scores, [50 - TAX_POINTS, 30, 10 + TAX_POINTS, 10]);
+  assert.equal(events.find((e) => e.type === 'tax').from, 2);
+});
+
+test('Score Tax: 累計方式で自分の累計が最少か同点なら何も起きない', () => {
+  for (const scores of [[10, 30], [30, 30], [0, 0]]) {
+    const state = game(2, [[wild(1, 'harbortax'), num(2)], [num(3)]]);
+    state.ruleset = structuredClone(DEFAULT_RULESET);
+    state.scores = [...scores];
+    const events = playCards(state, 0, [1], { suit: 'lamp' });
+    assert.deepEqual(state.scores, scores);
+    assert.equal(events.find((e) => e.type === 'tax').from, null);
+  }
+});
+
+test('Stakes x2: 累計方式でも足す点が倍になる', () => {
+  const state = game(2, [[num(1, 2, 'tide')], [num(2, 7)]]);
+  state.ruleset = structuredClone(DEFAULT_RULESET);
+  state.stakes = 4;
+  playCards(state, 0, [1], {});
+  assert.deepEqual(state.scores, [0, 28]);
+  assert.equal(state.result.points, 0);
 });
 
 // ---- 他の札との組み合わせ ----

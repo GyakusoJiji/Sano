@@ -298,8 +298,8 @@ class Room {
         requireHost();
         requireLobby();
         // CPU戦の終了点数はテーマのルールで決まる
-        if (this.solo) throw new RuleError('bad_phase', 'Points to win are set by the theme.');
-        if (!TARGETS.includes(msg.target)) throw new RuleError('bad_target', 'Points to win must be 100, 200, or 400.');
+        if (this.solo) throw new RuleError('bad_phase', 'The end score is set by the theme.');
+        if (!TARGETS.includes(msg.target)) throw new RuleError('bad_target', 'The end score must be 100, 200, or 400.');
         this.target = msg.target;
         this.broadcast();
         return;

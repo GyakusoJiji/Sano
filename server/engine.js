@@ -2,7 +2,7 @@
 // ネットワークや時間に依存しない純粋なロジックだけを置き、サーバーとテストの両方から使う。
 import { randomInt as cryptoRandomInt } from './random.js';
 import {
-  ACTIONS, buildDeck, deckSuits, DEFAULT_RULESET, EXTRA_RANKS, isRankInDeck, NUMBERS, suitsOfRank,
+  ACTIONS, buildDeck, deckSuits, DEFAULT_RULESET, EXTRA_RANKS, isRankInDeck, NUMBERS, suitsOfRank, usesPenaltyScoring,
   SUIT_CHOOSING_RANKS, SUITS, TARGETING_RANKS, WILDS,
 } from './ruleset.js';
 
@@ -348,16 +348,26 @@ function finishRound(state, winner, bonus, events, stalled = false) {
   const { scoring } = state.ruleset;
   const values = state.hands.map((hand, seat) => (seat === winner ? 0 : handValue(hand, scoring.values)));
   const { stakes } = state;
-  const points = (Math.round(values.reduce((a, b) => a + b, 0) * scoring.winMultiplier) + bonus) * stakes;
-  // 上がれなかった人は自分の残り札に応じて減点する(得点はマイナスにもなる)
+  const penaltyScoring = usesPenaltyScoring(state.ruleset);
   const penalties = values.map((value) => Math.round(value * scoring.penaltyMultiplier) * stakes);
-  penalties.forEach((penalty, seat) => { state.scores[seat] -= penalty; });
-  state.scores[winner] += points;
-  // 減点が加点より大きいと誰も終了点数に届かないので、同じ点数だけ下回った人が出ても終わる
-  const gameOver = state.scores.some((score) => score >= state.target || score <= -state.target);
-  // 対局の勝者は最高得点の人。同点なら、このラウンドで上がった人を優先する
-  const top = Math.max(...state.scores);
-  const gameWinner = state.scores[winner] === top ? winner : state.scores.indexOf(top);
+  let points = 0;
+  let gameOver;
+  if (penaltyScoring) {
+    // 上がれなかった人の累計に残り札を足す。上がった人に加点はない
+    bonus = 0;
+    penalties.forEach((penalty, seat) => { state.scores[seat] += penalty; });
+    gameOver = state.scores.some((score) => score >= state.target);
+  } else {
+    points = (Math.round(values.reduce((a, b) => a + b, 0) * scoring.winMultiplier) + bonus) * stakes;
+    // 上がれなかった人は自分の残り札に応じて減点する(得点はマイナスにもなる)
+    penalties.forEach((penalty, seat) => { state.scores[seat] -= penalty; });
+    state.scores[winner] += points;
+    // 減点が加点より大きいと誰も終了点数に届かないので、同じ点数だけ下回った人が出ても終わる
+    gameOver = state.scores.some((score) => score >= state.target || score <= -state.target);
+  }
+  // 対局の勝者は最も有利な得点の人。同点なら、このラウンドで上がった人を優先する
+  const best = penaltyScoring ? Math.min(...state.scores) : Math.max(...state.scores);
+  const gameWinner = state.scores[winner] === best ? winner : state.scores.indexOf(best);
   state.phase = gameOver ? 'gameOver' : 'roundEnd';
   state.drawnCardId = null;
   state.bonusPlay = false;
@@ -736,14 +746,17 @@ export function playCards(state, seat, cardIds, options = {}) {
       events.push({ type: 'reveal', seat: targetSeat });
       break;
     case 'harbortax': {
-      const top = Math.max(...state.scores);
+      // 先頭の人(累計方式では累計が最少の人)との間で点を動かし、自分を有利にする
+      const penaltyScoring = usesPenaltyScoring(state.ruleset);
+      const leader = penaltyScoring ? Math.min(...state.scores) : Math.max(...state.scores);
       let from = null;
-      if (state.scores[seat] < top) {
+      if (state.scores[seat] !== leader) {
         for (let i = 1; i < state.playerCount && from === null; i++) {
-          if (state.scores[nextSeat(state, i)] === top) from = nextSeat(state, i);
+          if (state.scores[nextSeat(state, i)] === leader) from = nextSeat(state, i);
         }
-        state.scores[from] -= TAX_POINTS;
-        state.scores[seat] += TAX_POINTS;
+        const shift = penaltyScoring ? -TAX_POINTS : TAX_POINTS;
+        state.scores[from] -= shift;
+        state.scores[seat] += shift;
       }
       events.push({
         type: 'tax', seat, from, amount: from === null ? 0 : TAX_POINTS,
@@ -835,6 +848,7 @@ export function viewFor(state, seat) {
     phase: state.phase,
     round: state.round,
     target: state.target,
+    penaltyScoring: usesPenaltyScoring(state.ruleset),
     suits: state.suits,
     you: seat,
     current: state.current,

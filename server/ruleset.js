@@ -27,6 +27,12 @@ export const SUIT_CHOOSING_RANKS = [
 // 出すときに相手を選ぶ札
 export const TARGETING_RANKS = ['tempest', 'strand', 'undertow', 'offload', 'spyglass'];
 
+// points: 上がった人が他の人の残り札を得点にする。最初に終了点数へ届いた人の勝ち
+// penalty: 上がれなかった人が自分の残り札を累計に足す。誰かが終了点数へ届くと、累計が最少の人の勝ち
+export const SCORING_METHODS = ['points', 'penalty'];
+
+export const usesPenaltyScoring = (ruleset) => ruleset.scoring.method === 'penalty';
+
 export const LIMITS = {
   colors: { min: 1, max: SUITS.length },
   pairColors: { min: 2, max: SUITS.length },
@@ -34,6 +40,8 @@ export const LIMITS = {
   value: { min: 0, max: 200 },
   winMultiplier: { min: 0.5, max: 5 },
   penaltyMultiplier: { min: 0, max: 5 },
+  // 累計方式で 0 倍にすると誰の累計も増えず、対局が終わらない
+  penaltyScoringMultiplier: { min: 0.5, max: 5 },
   chainBonus: { min: 0, max: 500 },
   target: { min: 10, max: 10000 },
   // 下限は6人分の手札7枚と、最初の場札1枚の合計
@@ -56,8 +64,9 @@ const off = (copies) => ({ enabled: false, copies });
 export const DEFAULT_RULESET = deepFreeze({
   scoring: {
     target: 500,
+    method: 'penalty',
     winMultiplier: 1,
-    penaltyMultiplier: 0,
+    penaltyMultiplier: 1,
     chainBonus: 20,
     values: {
       calm: 10,
@@ -139,6 +148,8 @@ const SIMPLE_VALUES = {
 export const SIMPLE_RULESET = deepFreeze((() => {
   const ruleset = structuredClone(DEFAULT_RULESET);
   ruleset.scoring.target = 200;
+  ruleset.scoring.method = 'points';
+  ruleset.scoring.penaltyMultiplier = 0;
   ruleset.scoring.chainBonus = 0;
   Object.assign(ruleset.scoring.values, SIMPLE_VALUES);
   // 各色とも 0 は1枚、1〜9 は2枚。特殊札と合わせて108枚になる
@@ -278,18 +289,21 @@ export function validateRuleset(raw) {
     ...raw.cards,
     numbers: { ...raw.cards.numbers, copies: { 0: 0, 9: 0, ...raw.cards.numbers.copies } },
   };
-  const scoring = { ...raw.scoring, values: { ...EXTRA_VALUE_DEFAULTS, ...raw.scoring.values } };
+  // 得点方式がない保存データは、当時の唯一の方式だった points として読む
+  const scoring = { method: 'points', ...raw.scoring, values: { ...EXTRA_VALUE_DEFAULTS, ...raw.scoring.values } };
   if (SPECIAL_RANKS.some((rank) => !isObject(cards[rank]))) return incomplete;
 
   const errors = [];
   if (!inRange(scoring.target, LIMITS.target)) {
-    errors.push({ message: `Points to win must be a whole number from ${LIMITS.target.min} to ${LIMITS.target.max}.` });
+    errors.push({ message: `The end score must be a whole number from ${LIMITS.target.min} to ${LIMITS.target.max}.` });
   }
+  if (!SCORING_METHODS.includes(scoring.method)) errors.push({ message: 'Choose a scoring method.' });
   if (!isMultiplier(scoring.winMultiplier, LIMITS.winMultiplier)) {
     errors.push({ message: `The winner's multiplier must be from ${LIMITS.winMultiplier.min} to ${LIMITS.winMultiplier.max}, in steps of 0.5.` });
   }
-  if (!isMultiplier(scoring.penaltyMultiplier, LIMITS.penaltyMultiplier)) {
-    errors.push({ message: `The penalty multiplier must be from ${LIMITS.penaltyMultiplier.min} to ${LIMITS.penaltyMultiplier.max}, in steps of 0.5.` });
+  const penaltyLimit = scoring.method === 'penalty' ? LIMITS.penaltyScoringMultiplier : LIMITS.penaltyMultiplier;
+  if (!isMultiplier(scoring.penaltyMultiplier, penaltyLimit)) {
+    errors.push({ message: `The penalty multiplier must be from ${penaltyLimit.min} to ${penaltyLimit.max}, in steps of 0.5.` });
   }
   if (!inRange(scoring.chainBonus, LIMITS.chainBonus)) {
     errors.push({ message: `The chain bonus must be a whole number from ${LIMITS.chainBonus.min} to ${LIMITS.chainBonus.max}.` });
@@ -323,6 +337,7 @@ export function validateRuleset(raw) {
   const ruleset = {
     scoring: {
       target: scoring.target,
+      method: scoring.method,
       winMultiplier: scoring.winMultiplier,
       penaltyMultiplier: scoring.penaltyMultiplier,
       chainBonus: scoring.chainBonus,
