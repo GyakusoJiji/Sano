@@ -12,6 +12,8 @@ export {
 
 export const HAND_SIZE = 7;
 export const CHAIN_FINISH_BONUS = DEFAULT_RULESET.scoring.chainBonus;
+// 場に重ねて見せる札の枚数
+export const RECENT_DISCARDS = 5;
 export const STRAND_TURNS = 2;
 // 全員が出さずに引き続けても対局が終わるようにするための上限
 export const MAX_TURNS_PER_ROUND = 1000;
@@ -861,6 +863,7 @@ export function viewFor(state, seat) {
     keg: state.keg ? { turns: state.keg.turns, draw: state.keg.draw } : null,
     blockadeSeat: state.blockadeSeat,
     top: topCard(state) ?? null,
+    recent: state.discard.slice(-RECENT_DISCARDS),
     deckCount: state.deck.length,
     players: state.hands.map((hand, i) => ({
       handCount: hand.length,

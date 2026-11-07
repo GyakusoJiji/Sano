@@ -519,16 +519,18 @@ function renderCenter(previous) {
   const { game } = app;
   $('deckCount').textContent = `Deck: ${game.deckCount}`;
 
+  // 古い札から順に重ね、一番上に最新の札を置く
   const discard = $('discard');
-  const top = game.top;
-  if (top) {
-    const changed = String(discard.dataset.top) !== String(top.id);
-    if (changed) {
-      const node = cardElement(top);
-      if (previous && !app.reduceMotion) node.classList.add('fresh');
-      discard.replaceChildren(node);
-      discard.dataset.top = top.id;
+  const history = game.recent.map((card) => card.id).join();
+  if (discard.dataset.history !== history) {
+    const nodes = game.recent.map((card) => cardElement(card));
+    const newest = nodes[nodes.length - 1];
+    if (newest && previous && !app.reduceMotion && String(discard.dataset.top) !== String(game.top?.id)) {
+      newest.classList.add('fresh');
     }
+    discard.replaceChildren(...nodes);
+    discard.dataset.history = history;
+    discard.dataset.top = game.top?.id ?? '';
   }
 
   $('lanternIcon').setAttribute('href', `#s-${game.activeSuit}`);
@@ -1126,11 +1128,11 @@ function fly(node, from, to) {
   if (app.reduceMotion || !from || !to || !node.animate) return;
   const a = from.getBoundingClientRect();
   const b = to.getBoundingClientRect();
-  const size = $('discard').getBoundingClientRect();
   node.classList.add('flyer');
+  document.body.append(node);
+  const size = node.getBoundingClientRect();
   node.style.left = `${b.left + b.width / 2 - size.width / 2}px`;
   node.style.top = `${b.top + b.height / 2 - size.height / 2}px`;
-  document.body.append(node);
   const dx = (a.left + a.width / 2) - (b.left + b.width / 2);
   const dy = (a.top + a.height / 2) - (b.top + b.height / 2);
   const animation = node.animate(
@@ -1149,7 +1151,8 @@ function animateEvents(events) {
   for (const event of events) {
     if (event.type === 'play') {
       // 座礁は場ではなく、狙った相手の前へ置く
-      const destination = event.effect === 'strand' ? seatAnchor(event.target) : $('discard');
+      const pile = $('discard');
+      const destination = event.effect === 'strand' ? seatAnchor(event.target) : (pile.lastElementChild ?? pile);
       fly(cardElement(event.cards[event.cards.length - 1]), seatAnchor(event.seat), destination);
     } else if (event.type === 'draw' && event.count > 0) {
       const back = el('div', 'card card-back');
@@ -1445,7 +1448,8 @@ function renderNames() {
   renderRules();
   rebuildLog();
   if (!app.game || $('table').hidden) return;
-  $('discard').dataset.top = '';
+  // 札名を変えたときは同じ札でも描き直す
+  $('discard').dataset.history = '';
   renderTable([], null);
   renderResult();
 }

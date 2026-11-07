@@ -303,17 +303,21 @@
   <section id="opponents" class="opponents" aria-label="Other players"></section>
 
   <section class="harbor" aria-label="Table">
-    <button id="deck" class="deck" type="button" aria-label="Draw from the deck">
-      <span class="card card-back"></span>
-      <span id="deckCount" class="deck-count"></span>
-    </button>
-    <div id="lantern" class="lantern">
-      <svg aria-hidden="true"><use id="lanternIcon" href="#s-tide"/></svg>
-      <span id="lanternLabel"></span>
+    <div class="table-side">
+      <button id="deck" class="deck" type="button" aria-label="Draw from the deck">
+        <span class="card card-back"></span>
+        <span id="deckCount" class="deck-count"></span>
+      </button>
+      <div id="lantern" class="lantern">
+        <svg aria-hidden="true"><use id="lanternIcon" href="#s-tide"/></svg>
+        <span id="lanternLabel"></span>
+      </div>
     </div>
-    <div id="discard" class="discard"></div>
-    <div id="pending" class="pending" hidden></div>
-    <div id="tableEffects" class="table-effects" hidden></div>
+    <div class="table-pile">
+      <div id="pending" class="pending" hidden></div>
+      <div id="discard" class="discard" role="group" aria-label="Cards played, oldest to newest"></div>
+      <div id="tableEffects" class="table-effects" hidden></div>
+    </div>
   </section>
 
   <p id="caption" class="caption" role="status" aria-live="polite"></p>

@@ -539,7 +539,7 @@ button.card.wild:hover:not(:disabled) { background: var(--card-wild); }
   border-radius: 3px;
 }
 
-/* 港の中央: 山札・場札・灯り */
+/* 港の中央: 左に山札と灯り、右に重ねた場札 */
 .harbor {
   flex: 1 1 0;
   display: flex;
@@ -550,8 +550,16 @@ button.card.wild:hover:not(:disabled) { background: var(--card-wild); }
   padding: 4px 8px;
   position: relative;
 }
+.table-side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(4px, 1.4vh, 12px);
+}
 .deck {
   position: relative;
+  min-width: 44px;
   padding: 0;
   min-height: 0;
   border: 0;
@@ -560,17 +568,33 @@ button.card.wild:hover:not(:disabled) { background: var(--card-wild); }
 }
 .deck:hover:not(:disabled) { background: none; }
 .deck:disabled { opacity: 1; cursor: default; }
-.deck .card { box-shadow: 3px 3px 0 var(--stack-shadow), 6px 6px 0 var(--washi-edge), 7px 7px 0 var(--stack-shadow); }
+.deck .card {
+  width: calc(var(--card-w) * .6);
+  height: calc(var(--card-h) * .6);
+  margin: 0 auto;
+  box-shadow: 2px 2px 0 var(--stack-shadow), 4px 4px 0 var(--washi-edge), 5px 5px 0 var(--stack-shadow);
+}
 .deck.can-draw .card { outline: 3px solid var(--active-glow); outline-offset: 3px; }
 .deck-count {
   display: block;
   margin-top: 8px;
   text-align: center;
   font-size: 13px;
+  white-space: nowrap;
   color: var(--mist);
 }
-.discard { position: relative; width: var(--card-w); height: var(--card-h); }
-.discard .card { position: absolute; inset: 0; }
+.table-pile { position: relative; flex: none; }
+/* 5枚分の幅を確保し、最新の札をいつも同じ位置に置く。古い札は左へ少しずつ見える */
+.discard {
+  --overlap: .55;
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  width: calc(var(--card-w) * (5 - 4 * var(--overlap)));
+  height: var(--card-h);
+}
+.discard .card { flex: none; margin-left: calc(var(--card-w) * var(--overlap) * -1); box-shadow: -2px 2px 3px var(--card-shadow); }
+.discard .card:first-child { margin-left: 0; }
 .discard .card.fresh { animation: settle .32s ease-out; }
 @keyframes settle {
   from { transform: scale(1.16) rotate(-4deg); }
@@ -581,23 +605,23 @@ button.card.wild:hover:not(:disabled) { background: var(--card-wild); }
 .lantern {
   display: grid;
   justify-items: center;
-  width: clamp(76px, 15vw, 128px);
+  width: clamp(72px, 13vw, 112px);
   color: var(--active-glow);
   transition: color .5s;
   text-align: center;
 }
 .lantern svg {
-  width: clamp(58px, 11vw, 96px);
-  height: clamp(58px, 11vw, 96px);
-  filter: drop-shadow(0 0 18px var(--active-glow));
+  width: clamp(44px, 7vw, 68px);
+  height: clamp(44px, 7vw, 68px);
+  filter: drop-shadow(0 0 14px var(--active-glow));
   transition: filter .5s;
 }
-.lantern span { overflow-wrap: anywhere; font: 400 clamp(16px, 2.6vw, 22px)/1.3 var(--serif); text-shadow: 0 0 4px var(--halo), 0 1px 3px var(--halo); }
+.lantern span { overflow-wrap: anywhere; font: 400 clamp(15px, 2vw, 19px)/1.25 var(--serif); text-shadow: 0 0 4px var(--halo), 0 1px 3px var(--halo); }
 .lantern .sub { display: block; font: 500 12px/1.4 var(--gothic); color: var(--mist); }
 .pending {
   position: absolute;
   left: 50%;
-  top: 4px;
+  bottom: calc(100% + 6px);
   transform: translateX(-50%);
   z-index: 3;
   padding: 2px 14px;
@@ -611,7 +635,7 @@ button.card.wild:hover:not(:disabled) { background: var(--card-wild); }
 .table-effects {
   position: absolute;
   left: 50%;
-  bottom: 2px;
+  top: calc(100% + 6px);
   transform: translateX(-50%);
   z-index: 3;
   display: flex;
@@ -619,7 +643,7 @@ button.card.wild:hover:not(:disabled) { background: var(--card-wild); }
   justify-content: center;
   gap: 4px;
   width: max-content;
-  max-width: 96%;
+  max-width: 100%;
 }
 .table-effects span {
   padding: 1px 8px;
@@ -925,6 +949,7 @@ dialog .notice-quiet { color: var(--sumi-soft); }
   .seat-stats .count .unit { display: none; }
   .lobby-sheet { padding: 18px 16px; }
   .next-mark { top: auto; bottom: 4px; right: 4px; }
+  .pending { font-size: 17px; }
   .seat-stats { padding-right: 0; }
 }
 @media (max-height: 620px) {
@@ -936,7 +961,9 @@ dialog .notice-quiet { color: var(--sumi-soft); }
   .me-bar { min-height: 42px; padding: 0 2px 2px; }
   .actions button { min-height: 40px; }
   .deck-count { margin-top: 2px; font-size: 12px; }
-  .lantern svg { width: 48px; height: 48px; }
+  .pending { padding: 1px 8px; font-size: 15px; bottom: calc(100% + 3px); }
+  .table-effects { top: calc(100% + 3px); }
+  .lantern svg { width: 36px; height: 36px; }
 }
 /* スマホの横持ちは縦に余裕がないので、ほかの席を細く畳む */
 @media (max-height: 430px) {
@@ -948,6 +975,8 @@ dialog .notice-quiet { color: var(--sumi-soft); }
   .seat-stats { font-size: 12px; }
   .harbor { padding: 0; }
   .harbor .deck-count { display: none; }
+  .table-effects { gap: 2px; }
+  .table-effects span { padding: 0 6px; font-size: 11px; line-height: 1.3; }
   .lantern span { font-size: 14px; }
   .lantern .sub { display: none; }
 }

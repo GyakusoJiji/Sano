@@ -279,6 +279,19 @@ test('目標点に届くと対局が終わる', () => {
   assert.throws(() => nextRound(state), RuleError);
 });
 
+test('ビューには場に出た札が古い順に最大5枚入る', () => {
+  const state = setup({ hands: [[card(1, 'tide', 2), card(2, 'tide', 3)], [card(3, 'reed', 8)], [card(4, 'reed', 3)]] });
+  assert.deepEqual(viewFor(state, 0).recent.map((c) => c.id), [900]);
+
+  state.discard = [10, 11, 12, 13, 14, 15, 16].map((id) => card(id, 'tide', 5));
+  const { recent, top } = viewFor(state, 1);
+  assert.deepEqual(recent.map((c) => c.id), [12, 13, 14, 15, 16]);
+  assert.equal(recent[recent.length - 1].id, top.id);
+
+  playCards(state, 0, [1]);
+  assert.deepEqual(viewFor(state, 2).recent.map((c) => c.id), [13, 14, 15, 16, 1]);
+});
+
 test('ビューに他人の手札と山札の中身は含まれない', () => {
   const { state } = createGame({ playerCount: 3, randInt: seededRandInt(5) });
   const view = viewFor(state, 0);
