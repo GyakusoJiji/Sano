@@ -40,6 +40,7 @@ class Client {
       this.inbox.push(msg);
       for (const waiter of [...this.waiters]) waiter();
     });
+    this.ws.on('close', (code) => { this.closeCode = code; });
     this.opened = new Promise((resolve) => this.ws.on('open', resolve));
   }
 
@@ -58,7 +59,7 @@ class Client {
       };
       const timer = setTimeout(() => {
         this.waiters = this.waiters.filter((w) => w !== check);
-        reject(new Error(`タイムアウト: ${JSON.stringify(this.inbox.slice(-3))}`));
+        reject(new Error(`タイムアウト(切断コード ${this.closeCode ?? 'なし'}): ${JSON.stringify(this.inbox.slice(-3))}`));
       }, ms);
       this.waiters.push(check);
       check();
@@ -129,8 +130,15 @@ test('CPU相手の1人対局を最後まで打てる', async () => {
     const joined = await me.waitFor((m) => m.t === 'joined');
     assert.equal(joined.code.length, 5);
 
+    // サーバーの送信制限(連続40通、以後は毎秒10通)に触れないよう、人より速く打ち続けない
+    let sent = 0;
+    const pace = async () => {
+      sent += 1;
+      if (sent > 30) await new Promise((resolve) => { setTimeout(resolve, 110); });
+    };
+
     let finished = false;
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + 60_000;
     while (!finished) {
       assert.ok(Date.now() < deadline, '対局が時間内に終わらない');
       const msg = await me.waitFor((m) => m.t === 'state' || m.t === 'error');
@@ -138,8 +146,13 @@ test('CPU相手の1人対局を最後まで打てる', async () => {
       if (msg !== me.lastState) continue; // 古い状態には反応しない
       const { game } = msg;
       if (game.phase === 'gameOver') finished = true;
-      else if (game.phase === 'roundEnd') me.send({ t: 'nextRound' });
-      else if (game.current === game.you) me.send(toMessage(chooseMove(game, 'normal')));
+      else if (game.phase === 'roundEnd') {
+        await pace();
+        me.send({ t: 'nextRound' });
+      } else if (game.current === game.you) {
+        await pace();
+        me.send(toMessage(chooseMove(game, 'normal')));
+      }
     }
     assert.ok(me.lastState.game.result.gameOver);
     me.send({ t: 'toLobby' });
