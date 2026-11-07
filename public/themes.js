@@ -2,28 +2,94 @@
 // 新しい名称を足すときは、既存の市販ゲームの札名を持ち込まない(このゲームの札名はすべてオリジナル)。
 
 // 配色の本体は style.css の html[data-look="..."] にある。
-// paper と inks はテーマ編集画面の初期値とコントラスト確認に使うので、style.css と同じ値にする。
+// ここの色はテーマ編集画面の初期値とコントラスト確認に使うので、style.css と同じ値にする。
 export const LOOKS = {
   night: {
     label: 'Night Harbor',
     themeColor: '#14284b',
     paper: '#f1ead8',
     inks: { tide: '#14788c', lamp: '#bd7608', reed: '#47762a', shell: '#b83c5c' },
+    sumi: '#1d2438',
+    wildInk: '#f6bb3f',
+    fg: '#f4eedc',
+    sky: '#14284b',
+    sea: ['#1b3862', '#17305a', '#11244a'],
+    land: '#0c1a36',
   },
   dusk: {
     label: 'Ember Dusk',
     themeColor: '#2a1830',
     paper: '#f6e8d6',
     inks: { tide: '#0f7178', lamp: '#a0500a', reed: '#566e22', shell: '#ad3059' },
+    sumi: '#2a1726',
+    wildInk: '#ffb454',
+    fg: '#f9ebdc',
+    sky: '#2a1830',
+    sea: ['#3a1f3a', '#321a35', '#27142c'],
+    land: '#180c1f',
   },
   glass: {
     label: 'Sea Glass',
     themeColor: '#dcecea',
     paper: '#fdfcf7',
     inks: { tide: '#0f6c7e', lamp: '#96600a', reed: '#3f6a24', shell: '#a93253' },
+    sumi: '#17303a',
+    wildInk: '#f6bb3f',
+    fg: '#12303b',
+    sky: '#dcecea',
+    sea: ['#b9d8d6', '#abd0ce', '#9fc8c6'],
+    land: '#8fb0ad',
   },
 };
 export const DEFAULT_LOOK = 'night';
+
+// 背景の景色。絵は index.html の .scene にあり、html の data-scene で切り替える
+export const SCENES = {
+  harbor: { label: 'Harbor' },
+  sea: { label: 'Open Sea' },
+  stars: { label: 'Starry Night' },
+  plain: { label: 'Plain' },
+};
+
+// mask は style.css で定義したマスクのトークン
+export const CARD_BACKS = {
+  beacon: {
+    label: 'Beacon', mask: '--mask-back-beacon', size: '46%', repeat: 'no-repeat',
+  },
+  waves: {
+    label: 'Waves', mask: '--mask-back-waves', size: '34%', repeat: 'repeat',
+  },
+  lattice: {
+    label: 'Lattice', mask: '--mask-back-lattice', size: '30%', repeat: 'repeat',
+  },
+  stars: {
+    label: 'Stars', mask: '--mask-back-stars', size: '40%', repeat: 'repeat',
+  },
+};
+
+export const CARD_FACES = {
+  plain: { label: 'Plain', mask: null },
+  dots: { label: 'Dots', mask: '--mask-face-dots' },
+  lines: { label: 'Lines', mask: '--mask-face-lines' },
+};
+
+export const CARD_CORNERS = {
+  square: { label: 'Square', css: '0px' },
+  soft: { label: 'Soft', css: '5px' },
+  round: { label: 'Round', css: '12px' },
+};
+
+export const CARD_BORDERS = {
+  none: { label: 'None', css: '0px' },
+  thin: { label: 'Thin', css: '1px' },
+  bold: { label: 'Bold', css: '2.5px' },
+};
+
+export const CARD_FONTS = {
+  serif: { label: 'Serif', css: 'var(--serif)' },
+  sans: { label: 'Sans', css: 'var(--gothic)' },
+  system: { label: 'System', css: 'system-ui, sans-serif' },
+};
 
 export const NAME_SETS = {
   harbor: {

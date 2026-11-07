@@ -3,15 +3,22 @@ import {
   COLORED_RANKS, DEFAULT_RULESET, EXTRA_RANKS, FIXED_PAIRS, LIMITS, NUMBERS, SUITS, validateRuleset,
 } from './ruleset.js';
 import {
-  LOOKS, NAME_SETS, RANK_FUNCTIONS, RANK_GROUPS,
+  CARD_BACKS, CARD_BORDERS, CARD_CORNERS, CARD_FACES, CARD_FONTS, LOOKS, NAME_SETS, RANK_FUNCTIONS, RANK_GROUPS, SCENES,
 } from './themes.js';
 import {
-  applyCardColors, lowContrastSuits, MAX_CARD_NAME, MAX_THEME_NAME, resolveNames, validateDesign,
+  applyTokens, designTokens, lowContrastParts, lowContrastSuits, MAX_CARD_NAME, MAX_THEME_NAME, resolveNames, validateDesign,
 } from './theme-store.js';
 
 const SCORING_CHOICES = {
   points: { label: 'Score from other hands' },
   penalty: { label: 'Add penalties' },
+};
+
+const PART_WARNINGS = {
+  dual: 'Two-color cards may be hard to read on this card color.',
+  wild: 'Text on wild cards may be hard to read.',
+  back: 'The card back pattern may be hard to see.',
+  background: 'Text on the background may be hard to read.',
 };
 
 const el = (tag, className, text) => {
@@ -112,8 +119,10 @@ export function createThemeEditor({
     summary.textContent = deckSize === null ? 'Deck: check the values below' : `Deck: ${deckSize} cards (${LIMITS.deck.min} to ${LIMITS.deck.max})`;
 
     const current = names();
-    const warnings = blocked ? [] : lowContrastSuits(draft.design)
-      .map((suit) => `${current.suits[suit]} may be hard to read on the cards.`);
+    const warnings = blocked ? [] : [
+      ...lowContrastSuits(draft.design).map((suit) => `${current.suits[suit]} may be hard to read on the cards.`),
+      ...lowContrastParts(draft.design).map((part) => PART_WARNINGS[part]),
+    ];
     problems.replaceChildren();
     for (const text of [...errors, ...saveErrors]) problems.append(el('li', 'is-error', text));
     for (const text of warnings) problems.append(el('li', 'is-warning', text));
@@ -130,9 +139,23 @@ export function createThemeEditor({
 
   function renderPreview() {
     if (!preview) return;
-    applyCardColors(preview, draft.design.colors);
-    preview.style.setProperty('--washi', LOOKS[draft.design.look].paper);
-    preview.replaceChildren(...previewCards(draft.design));
+    applyTokens(preview, designTokens(draft.design, { explicit: true }));
+    preview.replaceChildren(previewScene(), ...previewCards(draft.design));
+  }
+
+  // 背景の絵を複製し、選んでいる景色だけを残す
+  function previewScene() {
+    const { scene } = draft.design.background;
+    const mini = document.querySelector('.scene').cloneNode(true);
+    mini.setAttribute('class', 'scene-mini');
+    if (scene === 'plain') {
+      mini.replaceChildren();
+      mini.classList.add('is-plain');
+    }
+    for (const part of mini.querySelectorAll('.scene-part')) {
+      if (!part.classList.contains(`scene-${scene}`)) part.remove();
+    }
+    return mini;
   }
 
   function section(title, ...children) {
@@ -344,8 +367,35 @@ export function createThemeEditor({
     return section('Cards', numbersBlock(), rows, el('p', 'editor-note', note));
   }
 
+  // 指定がなければ Table design の色を初期値として見せる
+  function colorField(label, value, fallback, onChange) {
+    const input = el('input');
+    input.type = 'color';
+    input.value = value ?? fallback;
+    input.setAttribute('aria-label', label);
+    input.addEventListener('input', () => {
+      onChange(input.value);
+      refresh();
+    });
+    return labeled(label, input);
+  }
+
+  function colorGrid(...fields) {
+    const grid = el('div', 'color-grid');
+    grid.append(...fields);
+    return grid;
+  }
+
   function designSection(current) {
     const { design } = draft;
+    const {
+      background, back, face, shape,
+    } = design;
+    const look = LOOKS[design.look];
+    const pick = (legend, choices, part, key) => choiceButtons(legend, choices, part[key], (value) => {
+      part[key] = value;
+      render();
+    });
     const palette = el('div', 'color-grid');
     for (const suit of SUITS) {
       const input = el('input');
@@ -363,6 +413,12 @@ export function createThemeEditor({
     resetColors.dataset.focusKey = 'reset-colors';
     resetColors.addEventListener('click', () => {
       design.colors = {};
+      background.color = null;
+      back.base = null;
+      back.accent = null;
+      face.paper = null;
+      face.wildBase = null;
+      face.wildInk = null;
       render();
     });
 
@@ -373,6 +429,7 @@ export function createThemeEditor({
     preview.setAttribute('aria-label', 'Sample cards');
     return section(
       'Design',
+      preview,
       choiceButtons('Table design', LOOKS, design.look, (value) => {
         design.look = value;
         render();
@@ -381,12 +438,31 @@ export function createThemeEditor({
         design.names = value;
         render();
       }),
+      el('h4', '', 'Background'),
+      pick('Background scene', SCENES, background, 'scene'),
+      colorGrid(colorField('Background color', background.color, look.sea[0], (value) => { background.color = value; })),
+      el('h4', '', 'Card back'),
+      pick('Card back pattern', CARD_BACKS, back, 'pattern'),
+      colorGrid(
+        colorField('Back color', back.base, look.sumi, (value) => { back.base = value; }),
+        colorField('Pattern color', back.accent, look.wildInk, (value) => { back.accent = value; }),
+      ),
+      el('h4', '', 'Card face'),
+      pick('Card face pattern', CARD_FACES, face, 'pattern'),
+      colorGrid(
+        colorField('Card color', face.paper, look.paper, (value) => { face.paper = value; }),
+        colorField('Wild card color', face.wildBase, look.sumi, (value) => { face.wildBase = value; }),
+        colorField('Wild card text', face.wildInk, look.wildInk, (value) => { face.wildInk = value; }),
+      ),
       el('h4', '', 'Card colors'),
       palette,
       resetColors,
+      el('h4', '', 'Card shape'),
+      pick('Corners', CARD_CORNERS, shape, 'corners'),
+      pick('Border', CARD_BORDERS, shape, 'border'),
+      pick('Font', CARD_FONTS, shape, 'font'),
       el('h4', '', 'Color names'),
       namesGrid,
-      preview,
     );
   }
 

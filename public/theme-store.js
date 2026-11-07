@@ -3,7 +3,7 @@ import {
   ARBITRARY_RULESET, DEFAULT_RULESET, randomCardSelection, ROYALE_RULESET, SIMPLE_RULESET, SPECIAL_RANKS, SUITS, validateRuleset,
 } from './ruleset.js';
 import {
-  DEFAULT_LOOK, DEFAULT_NAMES, LOOKS, NAME_SETS,
+  CARD_BACKS, CARD_BORDERS, CARD_CORNERS, CARD_FACES, CARD_FONTS, DEFAULT_LOOK, DEFAULT_NAMES, LOOKS, NAME_SETS, SCENES,
 } from './themes.js';
 
 const THEMES_KEY = 'sano.themes.v1';
@@ -28,6 +28,13 @@ export const DEFAULT_DESIGN = deepFreeze({
   names: DEFAULT_NAMES,
   colors: {},
   nameOverrides: { suits: {}, ranks: {} },
+  // 色の null は Table design の色に従う
+  background: { scene: 'harbor', color: null },
+  back: { pattern: 'beacon', base: null, accent: null },
+  face: {
+    pattern: 'plain', paper: null, wildBase: null, wildInk: null,
+  },
+  shape: { corners: 'soft', border: 'thin', font: 'serif' },
 });
 
 const builtin = (id, name, ruleset, extra = {}) => ({
@@ -83,6 +90,49 @@ function cleanOverrides(raw, keys, errors) {
   return result;
 }
 
+// 指定がなければ既定の候補にする(これらの項目がない以前のテーマは、今の見た目のまま読み込む)
+function cleanChoice(value, choices, fallback, errors, what) {
+  if (value === undefined) return fallback;
+  if (typeof value === 'string' && Object.hasOwn(choices, value)) return value;
+  errors.push({ message: `Choose ${what}.` });
+  return fallback;
+}
+
+function cleanColor(value, errors) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'string' && COLOR_PATTERN.test(value.toLowerCase())) return value.toLowerCase();
+  errors.push({ message: 'Colors must be in the form #rrggbb.' });
+  return null;
+}
+
+function cleanLooks(raw, errors) {
+  const part = (value) => (isObject(value) ? value : {});
+  const [background, back, face, shape] = [raw.background, raw.back, raw.face, raw.shape].map(part);
+  const base = DEFAULT_DESIGN;
+  return {
+    background: {
+      scene: cleanChoice(background.scene, SCENES, base.background.scene, errors, 'a background'),
+      color: cleanColor(background.color, errors),
+    },
+    back: {
+      pattern: cleanChoice(back.pattern, CARD_BACKS, base.back.pattern, errors, 'a card back'),
+      base: cleanColor(back.base, errors),
+      accent: cleanColor(back.accent, errors),
+    },
+    face: {
+      pattern: cleanChoice(face.pattern, CARD_FACES, base.face.pattern, errors, 'a card face'),
+      paper: cleanColor(face.paper, errors),
+      wildBase: cleanColor(face.wildBase, errors),
+      wildInk: cleanColor(face.wildInk, errors),
+    },
+    shape: {
+      corners: cleanChoice(shape.corners, CARD_CORNERS, base.shape.corners, errors, 'card corners'),
+      border: cleanChoice(shape.border, CARD_BORDERS, base.shape.border, errors, 'a card border'),
+      font: cleanChoice(shape.font, CARD_FONTS, base.shape.font, errors, 'a card font'),
+    },
+  };
+}
+
 export function validateDesign(raw) {
   if (!isObject(raw)) return { design: null, errors: [{ message: 'The design is incomplete.' }] };
   const errors = [];
@@ -103,7 +153,7 @@ export function validateDesign(raw) {
     ranks: cleanOverrides(raw.nameOverrides?.ranks, SPECIAL_RANKS, errors),
   };
   const design = {
-    look: raw.look, names: raw.names, colors, nameOverrides,
+    look: raw.look, names: raw.names, colors, nameOverrides, ...cleanLooks(raw, errors),
   };
   if (errors.length === 0) {
     const resolved = resolveNames(design);
@@ -132,32 +182,82 @@ export function contrastRatio(a, b) {
 
 // 札の上で読みにくくなる色を返す(警告だけで、保存は止めない)
 export function lowContrastSuits(design) {
-  const paper = LOOKS[design.look].paper;
-  return SUITS.filter((suit) => design.colors[suit] && contrastRatio(design.colors[suit], paper) < MIN_CONTRAST);
+  const look = LOOKS[design.look];
+  const paper = design.face.paper ?? look.paper;
+  return SUITS.filter((suit) => (design.colors[suit] || design.face.paper)
+    && contrastRatio(design.colors[suit] ?? look.inks[suit], paper) < MIN_CONTRAST);
 }
 
-// 札の色だけを変える CSS 変数。ボタンなどの配色には影響しない。
-export function cardColorProperties(colors) {
-  return SUITS.map((suit) => {
-    const color = colors[suit] ?? null;
-    return {
-      card: `--card-${suit}`,
-      glow: `--glow-${suit}`,
-      cardValue: color,
-      glowValue: color && `color-mix(in srgb, ${color} 60%, var(--glow-mix))`,
-    };
-  });
+// color-mix(in srgb, color P%, black) と同じ計算
+function darken(hex, percent) {
+  const channel = (start) => Math.round(parseInt(hex.slice(start, start + 2), 16) * (percent / 100))
+    .toString(16).padStart(2, '0');
+  return `#${channel(1)}${channel(3)}${channel(5)}`;
 }
 
-export function applyCardColors(node, colors) {
-  for (const prop of cardColorProperties(colors)) {
-    if (prop.cardValue) {
-      node.style.setProperty(prop.card, prop.cardValue);
-      node.style.setProperty(prop.glow, prop.glowValue);
-    } else {
-      node.style.removeProperty(prop.card);
-      node.style.removeProperty(prop.glow);
-    }
+// 背景の空は海の色を暗くして作る
+const SKY_PERCENT = 78;
+
+// 札の色以外で読みにくくなる部分を返す。自分で色を指定した部分だけを調べる
+export function lowContrastParts(design) {
+  const look = LOOKS[design.look];
+  const { face, back, background } = design;
+  const parts = [];
+  if (face.paper && contrastRatio(look.sumi, face.paper) < MIN_CONTRAST) parts.push('dual');
+  if ((face.wildBase || face.wildInk)
+    && contrastRatio(face.wildInk ?? look.wildInk, face.wildBase ?? look.sumi) < MIN_CONTRAST) parts.push('wild');
+  if ((back.base || back.accent)
+    && contrastRatio(back.accent ?? look.wildInk, back.base ?? look.sumi) < MIN_CONTRAST) parts.push('back');
+  if (background.color && Math.min(
+    contrastRatio(look.fg, background.color),
+    contrastRatio(look.fg, darken(background.color, SKY_PERCENT)),
+  ) < MIN_CONTRAST) parts.push('background');
+  return parts;
+}
+
+// デザインを CSS 変数にする。ボタンやダイアログの配色には影響しない。
+// 値が null の変数は Table design の色に従う。見本は表の外で描くので explicit で実際の色を入れる
+export function designTokens(design, { explicit = false } = {}) {
+  const look = LOOKS[design.look];
+  const pick = (value, fallback) => value ?? (explicit ? fallback : null);
+  const tokens = {};
+  for (const suit of SUITS) {
+    const color = pick(design.colors[suit], look.inks[suit]);
+    tokens[`--card-${suit}`] = color;
+    tokens[`--glow-${suit}`] = color && `color-mix(in srgb, ${color} 60%, var(--glow-mix))`;
+  }
+  const { background, back, face, shape } = design;
+  const sea = background.color;
+  tokens['--night'] = sea ? `color-mix(in srgb, ${sea} ${SKY_PERCENT}%, #000)` : pick(null, look.sky);
+  tokens['--sea-0'] = sea ?? pick(null, look.sea[0]);
+  tokens['--sea-1'] = sea ? `color-mix(in srgb, ${sea} 88%, #000)` : pick(null, look.sea[1]);
+  tokens['--sea-2'] = sea ? `color-mix(in srgb, ${sea} 74%, #000)` : pick(null, look.sea[2]);
+  tokens['--land'] = sea ? `color-mix(in srgb, ${sea} 55%, #000)` : pick(null, look.land);
+
+  const pattern = CARD_BACKS[back.pattern];
+  tokens['--back-base'] = pick(back.base, look.sumi);
+  tokens['--back-accent'] = pick(back.accent, look.wildInk);
+  tokens['--back-mask'] = `var(${pattern.mask})`;
+  tokens['--back-size'] = pattern.size;
+  tokens['--back-repeat'] = pattern.repeat;
+
+  const facePattern = CARD_FACES[face.pattern];
+  tokens['--card-paper'] = pick(face.paper, look.paper);
+  tokens['--card-wild'] = pick(face.wildBase, look.sumi);
+  tokens['--card-wild-ink'] = pick(face.wildInk, look.wildInk);
+  tokens['--face-mask'] = facePattern.mask ? `var(${facePattern.mask})` : 'none';
+  tokens['--face-opacity'] = facePattern.mask ? '.14' : '0';
+
+  tokens['--card-radius'] = CARD_CORNERS[shape.corners].css;
+  tokens['--card-border'] = CARD_BORDERS[shape.border].css;
+  tokens['--card-font'] = CARD_FONTS[shape.font].css;
+  return tokens;
+}
+
+export function applyTokens(node, tokens) {
+  for (const [name, value] of Object.entries(tokens)) {
+    if (value === null) node.style.removeProperty(name);
+    else node.style.setProperty(name, value);
   }
 }
 

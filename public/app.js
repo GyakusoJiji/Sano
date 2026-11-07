@@ -7,7 +7,7 @@ import {
   buildDeck, EXTRA_RANKS, isDefaultRuleset, isRankInDeck, SUIT_CHOOSING_RANKS, TARGETING_RANKS,
 } from './ruleset.js';
 import {
-  applyCardColors, createThemeStore, DEFAULT_DESIGN, resolveNames, rulesetForGame, validateDesign,
+  applyTokens, createThemeStore, DEFAULT_DESIGN, designTokens, resolveNames, rulesetForGame, validateDesign,
 } from './theme-store.js';
 import { createThemeEditor } from './theme-editor.js';
 
@@ -55,6 +55,7 @@ const NAME_KEY = 'sano.name';
 const LOOK_KEY = 'sano.look';
 const NAMES_KEY = 'sano.names';
 const DESIGN_KEY = 'sano.design';
+const TOKENS_KEY = 'sano.tokens';
 const DOUBLE_PICK_MS = 350;
 const DRAG_START_PX = 8;
 // 札の高さの半分以上、上へ動かしたら出す
@@ -94,15 +95,17 @@ const savedChoice = (key, choices, fallback) => {
   return saved !== null && Object.hasOwn(choices, saved) ? saved : fallback;
 };
 
-// テーマで指定した札の色と札名。Style で look や names を変えても残る
+// テーマで指定した札の色や柄と札名。Style で look や names を変えても残る
+const overridesOf = ({ look, names, ...overrides }) => overrides;
+
 function savedOverrides(look, names) {
   try {
     const { design } = validateDesign({ look, names, ...JSON.parse(nameStore.get(DESIGN_KEY)) });
-    if (design) return { colors: design.colors, nameOverrides: design.nameOverrides };
+    if (design) return overridesOf(design);
   } catch {
     // 壊れていれば指定なしとして扱う
   }
-  return { colors: DEFAULT_DESIGN.colors, nameOverrides: DEFAULT_DESIGN.nameOverrides };
+  return overridesOf(DEFAULT_DESIGN);
 }
 
 const themeStore = createThemeStore();
@@ -1324,9 +1327,15 @@ function renderRules() {
 // ---- 見た目と名称の切り替え ----
 
 function applyLook() {
-  document.documentElement.dataset.look = app.look;
-  document.querySelector('meta[name="theme-color"]').content = LOOKS[app.look].themeColor;
-  applyCardColors(document.documentElement, app.overrides.colors);
+  const root = document.documentElement;
+  const { background } = app.overrides;
+  const tokens = designTokens({ look: app.look, ...app.overrides });
+  root.dataset.look = app.look;
+  root.dataset.scene = background.scene;
+  document.querySelector('meta[name="theme-color"]').content = background.color ?? LOOKS[app.look].themeColor;
+  applyTokens(root, tokens);
+  // 次に開いたとき、boot.js が最初の描画より前に適用する
+  nameStore.set(TOKENS_KEY, JSON.stringify({ scene: background.scene, tokens }));
 }
 
 // ---- テーマ ----
@@ -1335,7 +1344,7 @@ function applyLook() {
 function applyDesign(design) {
   app.look = design.look;
   app.names = design.names;
-  app.overrides = { colors: design.colors, nameOverrides: design.nameOverrides };
+  app.overrides = overridesOf(design);
   nameStore.set(LOOK_KEY, app.look);
   nameStore.set(NAMES_KEY, app.names);
   nameStore.set(DESIGN_KEY, JSON.stringify(app.overrides));
@@ -1380,6 +1389,7 @@ function previewCards(design) {
       cardElement({ suit: 'lamp', rank: 'surge' }),
       cardElement({ suit: null, suits: ['reed', 'shell'], rank: 'crosscurrent' }),
       cardElement({ suit: null, rank: 'maelstrom' }),
+      el('div', 'card card-back'),
     ];
   } finally {
     app.previewNames = null;

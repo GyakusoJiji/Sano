@@ -3,14 +3,11 @@ try {
   const root = document.documentElement;
   const look = localStorage.getItem('sano.look');
   if (look) root.dataset.look = look;
-  // 札の色の指定。本体は theme-store.js の cardColorProperties と同じ形にする
-  const colors = JSON.parse(localStorage.getItem('sano.design'))?.colors ?? {};
-  for (const suit of ['tide', 'lamp', 'reed', 'shell']) {
-    const color = colors[suit];
-    if (typeof color === 'string' && /^#[0-9a-f]{6}$/.test(color)) {
-      root.style.setProperty(`--card-${suit}`, color);
-      root.style.setProperty(`--glow-${suit}`, `color-mix(in srgb, ${color} 60%, var(--glow-mix))`);
-    }
+  // app.js が designTokens の結果を保存している。ここでは計算し直さず、そのまま適用する
+  const saved = JSON.parse(localStorage.getItem('sano.tokens'));
+  if (typeof saved?.scene === 'string') root.dataset.scene = saved.scene;
+  for (const [name, value] of Object.entries(saved?.tokens ?? {})) {
+    if (typeof value === 'string' && /^--[a-z0-9-]+$/.test(name)) root.style.setProperty(name, value);
   }
 } catch {
   // 保存先が使えなければ既定の見た目で表示する

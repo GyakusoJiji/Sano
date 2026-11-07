@@ -34,6 +34,27 @@
   --glow-reed: var(--reed-glow);
   --glow-shell: var(--shell-glow);
   --glow-mix: #fff;
+  --card-paper: var(--washi);
+  --card-wild: var(--sumi);
+  --card-wild-ink: var(--wild-ink);
+  --back-base: var(--sumi);
+  --back-accent: var(--wild-ink);
+
+  /* テーマで選ぶ札の柄と形。既定値は theme-store.js の DEFAULT_DESIGN と同じにする */
+  --mask-back-beacon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M25 4h14v3h-5v3h7v5H23v-5h7V7h-5zM23 18h18c6 6 9 12 9 18s-3 12-9 18H23c-6-6-9-12-9-18s3-12 9-18zM25 56h14v4H25z'/%3E%3C/svg%3E");
+  --mask-back-waves: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 16'%3E%3Cpath d='M0 8c4-7 12-7 16 0s12 7 16 0' fill='none' stroke='black' stroke-width='2.4'/%3E%3C/svg%3E");
+  --mask-back-lattice: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 1 23 12 12 23 1 12z' fill='none' stroke='black' stroke-width='1.8'/%3E%3C/svg%3E");
+  --mask-back-stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M9 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM24 18l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z'/%3E%3C/svg%3E");
+  --mask-face-dots: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Ccircle cx='6' cy='6' r='1.7'/%3E%3C/svg%3E");
+  --mask-face-lines: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cpath d='M0 10 10 0M-5 5 5-5M5 15 15 5' stroke='black' stroke-width='1.4'/%3E%3C/svg%3E");
+  --back-mask: var(--mask-back-beacon);
+  --back-size: 46%;
+  --back-repeat: no-repeat;
+  --face-mask: none;
+  --face-opacity: 0;
+  --card-radius: 5px;
+  --card-border: 1px;
+  --card-font: var(--serif);
 
   /* 見た目ごとに変える細かな色 */
   --panel-rgb: 8 18 40;
@@ -193,6 +214,22 @@ select option { color: var(--sumi); background: var(--washi); }
 .scene .sea-2 { fill: var(--sea-2); }
 .scene .land { fill: var(--land); }
 .reflection { fill: var(--active-glow); opacity: .5; transition: fill .6s; }
+.sky-light { fill: var(--mist); }
+.star-field { opacity: .8; }
+.scene-sea, .scene-stars { display: none; }
+html[data-scene="sea"] .scene .scene-sea, html[data-scene="stars"] .scene .scene-stars { display: inline; }
+html[data-scene="sea"] .scene .scene-harbor, html[data-scene="stars"] .scene .scene-harbor { display: none; }
+html[data-scene="plain"] .scene { display: none; }
+html[data-scene="plain"] body { background: var(--sea-0); }
+/* 編集画面の見本。選んでいない景色は取り除いてある */
+/* 絵と同じ 3:2 にして全体を見せ、左右の余白で1行を占める */
+.scene-mini { display: block; flex: none; width: 150px; height: 100px; margin: 0 calc((100% - 150px) / 2); border-radius: 4px; background: var(--night); }
+.scene-mini.is-plain { background: var(--sea-0); }
+.scene-mini .scene-part { display: inline; }
+.scene-mini .sea-0 { fill: var(--sea-0); }
+.scene-mini .sea-1 { fill: var(--sea-1); }
+.scene-mini .sea-2 { fill: var(--sea-2); }
+.scene-mini .land { fill: var(--land); }
 
 .screen { min-height: 100dvh; }
 
@@ -318,15 +355,28 @@ select option { color: var(--sumi); background: var(--washi); }
   height: var(--card-h);
   padding: 0;
   min-height: 0;
-  border: 1px solid var(--washi-edge);
-  border-radius: 5px;
-  background: var(--washi);
+  border: var(--card-border) solid var(--washi-edge);
+  border-radius: var(--card-radius);
+  background: var(--card-paper);
   color: var(--ink, var(--sumi));
   box-shadow: 0 2px 0 var(--card-shadow);
-  font-family: var(--serif);
+  font-family: var(--card-font);
   text-align: left;
 }
-button.card:hover:not(:disabled) { background: var(--washi); }
+button.card:hover:not(:disabled) { background: var(--card-paper); }
+/* 表の地の柄。数字や札名の後ろに薄く重ねる */
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: var(--face-opacity);
+  pointer-events: none;
+  -webkit-mask: var(--face-mask);
+  mask: var(--face-mask);
+}
+.card-back::before { content: none; }
 .card.suit-tide { --ink: var(--card-tide); }
 .card.suit-lamp { --ink: var(--card-lamp); }
 .card.suit-reed { --ink: var(--card-reed); }
@@ -335,7 +385,7 @@ button.card:hover:not(:disabled) { background: var(--washi); }
   position: absolute;
   left: 6px;
   top: 1px;
-  font: 400 calc(var(--card-w) * .31)/1.2 var(--serif);
+  font: 400 calc(var(--card-w) * .31)/1.2 var(--card-font);
 }
 .card .pip-suit {
   position: absolute;
@@ -362,18 +412,18 @@ button.card:hover:not(:disabled) { background: var(--washi); }
   bottom: 3px;
   padding: 0 3px;
   text-align: center;
-  font: 400 calc(var(--card-w) * .142)/1.15 var(--serif);
+  font: 400 calc(var(--card-w) * .142)/1.15 var(--card-font);
   overflow-wrap: anywhere;
 }
 .card.action > svg { top: 50%; height: 44%; }
 /* 特殊札は墨色の地に金 */
 .card.wild {
-  background: var(--sumi);
+  background: var(--card-wild);
   border-color: #000;
-  color: var(--wild-ink);
-  --ink: var(--wild-ink);
+  color: var(--card-wild-ink);
+  --ink: var(--card-wild-ink);
 }
-button.card.wild:hover:not(:disabled) { background: var(--sumi); }
+button.card.wild:hover:not(:disabled) { background: var(--card-wild); }
 .card.wild > svg { top: 45%; height: 50%; }
 /* 潮目は2色の札。左右の字でそれぞれの色を示す */
 .card.dual { --ink: var(--sumi); }
@@ -383,17 +433,17 @@ button.card.wild:hover:not(:disabled) { background: var(--sumi); }
 .card .ink-reed { color: var(--card-reed); }
 .card .ink-shell { color: var(--card-shell); }
 .card-back {
-  background: var(--sumi);
-  border: 3px solid var(--washi);
-  box-shadow: inset 0 0 0 2px var(--sumi), inset 0 0 0 3px var(--wild-ink);
+  background: var(--back-base);
+  border: 3px solid var(--card-paper);
+  box-shadow: inset 0 0 0 2px var(--back-base), inset 0 0 0 3px var(--back-accent);
 }
 .card-back::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--wild-ink);
-  -webkit-mask: center / 46% no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M25 4h14v3h-5v3h7v5H23v-5h7V7h-5zM23 18h18c6 6 9 12 9 18s-3 12-9 18H23c-6-6-9-12-9-18s3-12 9-18zM25 56h14v4H25z'/%3E%3C/svg%3E");
-  mask: center / 46% no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M25 4h14v3h-5v3h7v5H23v-5h7V7h-5zM23 18h18c6 6 9 12 9 18s-3 12-9 18H23c-6-6-9-12-9-18s3-12 9-18zM25 56h14v4H25z'/%3E%3C/svg%3E");
+  background: var(--back-accent);
+  -webkit-mask: center / var(--back-size) var(--back-repeat) var(--back-mask);
+  mask: center / var(--back-size) var(--back-repeat) var(--back-mask);
 }
 
 /* ---- 対局卓 ---- */
@@ -464,8 +514,8 @@ button.card.wild:hover:not(:disabled) { background: var(--sumi); }
   width: 11px;
   height: 16px;
   margin-right: -6px;
-  background: var(--sumi);
-  border: 1px solid var(--washi);
+  background: var(--back-base);
+  border: 1px solid var(--card-paper);
   border-radius: 2px;
 }
 .next-mark {
@@ -765,7 +815,7 @@ dialog .notice-quiet { color: var(--sumi-soft); }
 .options .escorts { display: flex; flex-wrap: wrap; gap: 6px; --card-w: 46px; --card-h: 66px; }
 .options .escorts .card { min-height: 0; border-color: var(--washi-edge); background: #fbf7ea; }
 .options .escorts .card[aria-pressed="true"] { outline: 3px solid var(--sumi); outline-offset: 1px; }
-.options .escorts .card.wild { border-color: #000; background: var(--sumi); }
+.options .escorts .card.wild { border-color: #000; background: var(--card-wild); }
 .options .check { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .options .check input { width: 20px; height: 20px; accent-color: var(--sumi); }
 .options > .text-btn { display: block; margin: 6px auto 0; }
@@ -822,6 +872,10 @@ dialog .notice-quiet { color: var(--sumi-soft); }
 .color-grid input { width: 100%; height: 44px; padding: 2px; border: 1.5px solid var(--sumi-soft); border-radius: 3px; background: #fff; cursor: pointer; }
 .name-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .theme-editor .style-preview { margin-top: 14px; }
+/* 候補を選びながら結果を見られるよう、高さに余裕があれば見本を上に固定する */
+@media (min-height: 760px) {
+  .theme-editor .style-preview { position: sticky; top: 0; z-index: 2; padding: 8px 0; background: var(--washi); }
+}
 .editor-foot {
   position: sticky;
   bottom: -22px;

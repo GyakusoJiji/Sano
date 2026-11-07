@@ -156,7 +156,25 @@
 <!-- 夜の港の背景。灯りの映り込みは場の色に合わせて変わる -->
 <svg class="scene" aria-hidden="true" preserveAspectRatio="xMidYMax slice" viewBox="0 0 1200 800">
   <rect class="sea-0" y="430" width="1200" height="370"/>
-  <path class="land" d="M0 430V388l70-8 34-30 40 28 90 6 58-18 90 30h250l120-20 60 14 86-34 90 40 92-8 120 14v28z"/>
+  <g class="scene-part scene-harbor">
+    <path class="land" d="M0 430V388l70-8 34-30 40 28 90 6 58-18 90 30h250l120-20 60 14 86-34 90 40 92-8 120 14v28z"/>
+  </g>
+  <g class="scene-part scene-sea">
+    <circle class="sky-light" cx="210" cy="150" r="58"/>
+    <path class="land" d="M0 430v-8c150-14 250-14 390-3s290 12 430 2 260-8 380 1v8z"/>
+  </g>
+  <g class="scene-part scene-stars">
+    <path class="sky-light" d="M930 96a72 72 0 1 0 62 118 58 58 0 1 1-62-118z"/>
+    <g class="sky-light star-field">
+      <circle cx="70" cy="70" r="3"/><circle cx="170" cy="168" r="2"/><circle cx="256" cy="52" r="2.5"/>
+      <circle cx="330" cy="214" r="2"/><circle cx="118" cy="288" r="2.5"/><circle cx="420" cy="104" r="3"/>
+      <circle cx="510" cy="42" r="2"/><circle cx="560" cy="188" r="2.5"/><circle cx="660" cy="92" r="2"/>
+      <circle cx="716" cy="266" r="2.5"/><circle cx="790" cy="58" r="3"/><circle cx="1090" cy="62" r="2.5"/>
+      <circle cx="1150" cy="186" r="2"/><circle cx="1036" cy="316" r="2.5"/><circle cx="868" cy="340" r="2"/>
+      <circle cx="466" cy="322" r="2.5"/><circle cx="228" cy="356" r="2"/>
+      <circle cx="40" cy="196" r="2"/><circle cx="1178" cy="330" r="2.5"/>
+    </g>
+  </g>
   <path class="sea-1" d="M0 560c120-22 220 18 340 0s240-26 380-4 300 18 480-6v250H0z"/>
   <path class="sea-2" d="M0 660c140 20 260-28 410-10s240 30 390 8 260-16 400 4v138H0z"/>
   <g class="reflection">
