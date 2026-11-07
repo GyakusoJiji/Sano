@@ -1,8 +1,10 @@
 // テーマの編集画面。下書きを編集し、検証結果を常に表示して、問題がなければ保存する。
 import {
-  COLORED_RANKS, EXTRA_RANKS, LIMITS, NUMBERS, SPECIAL_RANKS, SUITS, validateRuleset,
+  COLORED_RANKS, EXTRA_RANKS, FIXED_PAIRS, LIMITS, NUMBERS, SUITS, validateRuleset,
 } from './ruleset.js';
-import { LOOKS, NAME_SETS, RANK_FUNCTIONS } from './themes.js';
+import {
+  LOOKS, NAME_SETS, RANK_FUNCTIONS, RANK_GROUPS,
+} from './themes.js';
 import {
   applyCardColors, lowContrastSuits, MAX_CARD_NAME, MAX_THEME_NAME, resolveNames, validateDesign,
 } from './theme-store.js';
@@ -267,16 +269,42 @@ export function createThemeEditor({
     return row;
   }
 
+  // 4色のとき、2色の札を決まった2組だけにする
+  function fixedPairsOption() {
+    const spec = draft.ruleset.cards.crosscurrent;
+    const { suits } = names();
+    const pairs = FIXED_PAIRS.map(([a, b]) => `${suits[a]}/${suits[b]}`).join(' and ');
+    const wrap = el('label', 'rank-toggle rank-option');
+    const check = el('input');
+    check.type = 'checkbox';
+    check.checked = spec.fixedPairs === true;
+    check.addEventListener('change', () => {
+      spec.fixedPairs = check.checked;
+      refresh();
+    });
+    wrap.append(check, el('span', '', `With 4 colors, use only ${pairs}`));
+    return wrap;
+  }
+
   function cardsSection(current) {
     const head = el('div', 'rank-row rank-head');
     head.append(el('span', '', 'Function'), el('span', '', 'Card name'), el('span', '', 'Copies'), el('span', '', 'Colors'), el('span', '', 'Points'));
     const rows = el('div', 'rank-rows');
-    rows.append(head, ...SPECIAL_RANKS.filter((rank) => !EXTRA_RANKS.includes(rank)).map(rankRow));
-    rows.append(el('h4', 'rank-group', 'Extra cards (off until you turn them on)'));
-    // 追加の札はルール説明に載らないので、ここで働きを説明する
-    for (const rank of EXTRA_RANKS) rows.append(rankRow(rank), el('p', 'rank-help', describeRank(rank, draft.design)));
+    rows.append(head);
+    for (const group of RANK_GROUPS) {
+      rows.append(el('h4', 'rank-group', group.label));
+      for (const rank of group.ranks) {
+        rows.append(rankRow(rank));
+        if (rank === 'crosscurrent') rows.append(fixedPairsOption());
+        // 追加の札は標準のルール説明に載らないので、ここで働きを説明する
+        if (EXTRA_RANKS.includes(rank)) rows.append(el('p', 'rank-help', describeRank(rank, draft.design)));
+      }
+    }
     const order = SUITS.map((suit) => current.suits[suit]).join(', ');
-    const note = `Card names can have up to ${MAX_CARD_NAME} characters. Clear a box to go back to the chosen set of card names. Copies are per color (${RANK_FUNCTIONS.crosscurrent}: per pair of colors). Colors are used in this order: ${order}.`;
+    const random = store.get(sourceId)?.randomCards
+      ? 'This theme turns on a random half of the special cards each game. A copy saved as new uses exactly the cards checked here. '
+      : '';
+    const note = `${random}Card names can have up to ${MAX_CARD_NAME} characters. Clear a box to go back to the chosen set of card names. Copies are per color (${RANK_FUNCTIONS.crosscurrent}: per pair of colors). Colors are used in this order: ${order}.`;
     return section('Cards', numbersBlock(), rows, el('p', 'editor-note', note));
   }
 

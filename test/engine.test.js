@@ -37,14 +37,17 @@ function setup({
   return state;
 }
 
-test('山札は129枚で、IDが重複しない', () => {
+test('山札は108枚で、IDが重複しない', () => {
   const deck = buildDeck();
-  assert.equal(deck.length, 129);
-  assert.equal(DECK_SIZE, 129);
-  assert.equal(new Set(deck.map((c) => c.id)).size, 129);
+  assert.equal(deck.length, 108);
+  assert.equal(DECK_SIZE, 108);
+  assert.equal(new Set(deck.map((c) => c.id)).size, 108);
   const count = (rank) => deck.filter((c) => c.rank === rank).length;
-  assert.equal(deck.filter((c) => typeof c.rank === 'number').length, 64);
+  assert.equal(deck.filter((c) => typeof c.rank === 'number').length, 62);
   assert.equal(count('crosscurrent'), 6);
+  // 4色を決まった2組に分ける
+  const pairs = new Set(deck.filter((c) => c.rank === 'crosscurrent').map((c) => c.suits.join('/')));
+  assert.deepEqual([...pairs].sort(), ['lamp/reed', 'tide/shell']);
   assert.equal(count('pilot'), 4);
   assert.equal(count('phantom'), 2);
   assert.equal(count('spirit'), 2);
@@ -325,16 +328,96 @@ test('水先: 色違いの札を1枚連れて出すと、その札の色と効�
   assert.equal(state.current, 2);
 });
 
-test('水先: 特殊札は連れて出せず、連れないこともできる', () => {
-  const hands = () => [[card(1, 'tide', 'pilot'), card(2, null, 'compass'), card(8, 'lamp', 3), card(7, 'lamp', 4)], [filler(3)], [filler(4)]];
+test('水先: 付き添いは必須で、防御札は連れて出せない', () => {
+  const hands = () => [[card(1, 'tide', 'pilot'), card(2, null, 'mooring'), card(8, 'lamp', 3), card(7, 'lamp', 4)], [filler(3)], [filler(4)]];
   const bad = setup({ hands: hands() });
-  assert.throws(() => playCards(bad, 0, [1, 2], { suit: 'tide' }), /can't bring/);
-  assert.throws(() => playCards(bad, 0, [1, 8, 7]), /only one/);
+  assert.throws(() => playCards(bad, 0, [1]), /must bring/);
+  assert.throws(() => playCards(bad, 0, [1, 2]), /can't bring/);
+  assert.throws(() => playCards(bad, 0, [1, 8, 7]), /one card can come/);
   assert.equal(bad.hands[0].length, 4);
-  const alone = setup({ hands: hands() });
-  playCards(alone, 0, [1]);
-  assert.equal(alone.activeSuit, 'tide');
-  assert.equal(alone.current, 1);
+});
+
+test('水先: 付き添いにできる札がなければ出せない。引いた直後も出せない', () => {
+  const none = setup({ hands: [[card(1, 'tide', 'pilot'), card(2, null, 'mooring'), card(3, null, 'rebound')], [filler(4)], [filler(5)]] });
+  assert.deepEqual(viewFor(none, 0).legal, []);
+  const onlyPilots = setup({ hands: [[card(1, 'tide', 'pilot'), card(2, 'tide', 'pilot')], [filler(4)], [filler(5)]] });
+  assert.deepEqual(viewFor(onlyPilots, 0).legal, []);
+
+  const drawn = setup({ hands: [[card(1, 'reed', 2), card(3, 'reed', 6)], [filler(4)], [filler(5)]] });
+  drawn.deck = [card(9, 'tide', 'pilot')];
+  drawForTurn(drawn, 0);
+  assert.equal(drawn.current, 1);
+  assert.equal(drawn.drawnCardId, null);
+  assert.equal(drawn.hands[0].length, 3);
+});
+
+test('水先: 色のない特殊札も連れて出せて、その札の選択と効果が働く', () => {
+  const pilot = card(1, 'tide', 'pilot');
+  const wild = setup({ hands: [[pilot, card(2, null, 'compass'), filler(9)], [filler(3)], [filler(4)]] });
+  assert.throws(() => playCards(wild, 0, [1, 2]), /next color/);
+  playCards(wild, 0, [1, 2], { suit: 'shell' });
+  assert.equal(wild.activeSuit, 'shell');
+  assert.equal(wild.activeRank, 'compass');
+  assert.equal(wild.hands[0].length, 1);
+
+  const wizard = setup({ hands: [[pilot, card(2, null, 'tempest'), filler(9)], [filler(3)], [filler(4)]] });
+  assert.throws(() => playCards(wizard, 0, [1, 2], { suit: 'lamp' }), /opponent/);
+  playCards(wizard, 0, [1, 2], { suit: 'lamp', target: 2 });
+  assert.equal(wizard.current, 2);
+  assert.equal(wizard.pendingDraw, 5);
+
+  // 相手の前に置く札は場に残らず、場の札と色も変わらない
+  const trap = setup({ hands: [[pilot, card(2, null, 'strand'), filler(9)], [filler(3)], [filler(4)]] });
+  const topBefore = trap.discard.at(-1).id;
+  const suitBefore = trap.activeSuit;
+  playCards(trap, 0, [1, 2], { target: 2 });
+  assert.equal(trap.discard.at(-1).id, topBefore);
+  assert.equal(trap.activeSuit, suitBefore);
+  assert.deepEqual(trap.traps[2].map((c) => c.id), [2]);
+  assert.ok(trap.discard.some((c) => c.id === 1));
+  assert.equal(trap.stranded[2], 2);
+});
+
+test('水先: 重ねて出せて、効果は付き添いの1回分だけ働く', () => {
+  const state = setup({
+    players: 4,
+    hands: [[card(1, 'tide', 'pilot'), card(2, 'lamp', 'pilot'), card(3, 'shell', 'calm'), filler(9)], [filler(4)], [filler(5)], [filler(6)]],
+  });
+  playCards(state, 0, [1, 2, 3]);
+  assert.equal(state.hands[0].length, 1);
+  assert.equal(state.activeSuit, 'shell');
+  assert.equal(state.activeRank, 'calm');
+  assert.equal(state.current, 2);
+  // 付き添いの前には水先しか置けない
+  const bad = setup({ hands: [[card(1, 'tide', 'pilot'), card(2, 'lamp', 3), card(3, 'shell', 'calm'), filler(9)], [filler(4)], [filler(5)]] });
+  assert.throws(() => playCards(bad, 0, [1, 2, 3]), /one card can come/);
+});
+
+test('水先: 船霊は出しきれるときだけ連れて出せて、そのまま上がれる', () => {
+  const hands = (...rest) => [[card(1, 'tide', 'pilot'), card(2, null, 'spirit'), ...rest], [card(3, 'reed', 4)], [filler(5)]];
+  const blocked = setup({ hands: hands(filler(9)) });
+  assert.throws(() => playCards(blocked, 0, [1, 2]), /empties your hand/);
+  const out = setup({ hands: hands() });
+  playCards(out, 0, [1, 2]);
+  assert.equal(out.result.winner, 0);
+});
+
+test('水先: 幻灯は水先に化けられ、付き添いの幻灯は別の札に化けられる', () => {
+  const lead = setup({ hands: [[card(1, null, 'phantom'), card(2, 'shell', 3), filler(9)], [filler(4)], [filler(5)]] });
+  assert.ok(phantomOptions(lead).some((o) => o.rank === 'pilot'));
+  assert.throws(() => playCards(lead, 0, [1], { as: { rank: 'pilot', suit: 'tide' } }), /must bring/);
+  playCards(lead, 0, [1, 2], { as: { rank: 'pilot', suit: 'tide' } });
+  assert.equal(lead.activeSuit, 'shell');
+  assert.equal(lead.activeRank, 3);
+
+  const escort = setup({ hands: [[card(1, 'tide', 'pilot'), card(2, null, 'phantom'), filler(9)], [filler(4)], [filler(5)]] });
+  const choices = viewFor(escort, 0).escortPhantomOptions.map((o) => o.rank);
+  assert.ok(choices.includes('compass') && !choices.includes('mooring') && !choices.includes('pilot'));
+  assert.throws(() => playCards(escort, 0, [1, 2]), /which card/);
+  assert.throws(() => playCards(escort, 0, [1, 2], { escortAs: { rank: 'mooring' } }), /which card/);
+  playCards(escort, 0, [1, 2], { escortAs: { rank: 'surge', suit: 'lamp' } });
+  assert.equal(escort.activeSuit, 'lamp');
+  assert.equal(escort.pendingDraw, 2);
 });
 
 test('追い風: 色を変えて、もう1枚出すかパスを選べる。引くことはできない', () => {
@@ -555,7 +638,8 @@ test('幻灯: 化ける札を選べて、その効果が発動する。数字札
   });
   assert.throws(() => playCards(state, 0, [1]), /which card/);
   assert.throws(() => playCards(state, 0, [1], { as: { rank: 5 } }), /which card/);
-  assert.throws(() => playCards(state, 0, [1], { as: { rank: 'spirit' } }), /which card/);
+  // 最後の1枚でなければ Spirit としては出せない
+  assert.throws(() => playCards(state, 0, [1], { as: { rank: 'spirit' } }), /can't become/);
   assert.throws(() => playCards(state, 0, [1], { as: { rank: 'calm' } }), /color/);
   // 場が灯なので、潮の凪には化けられない
   assert.throws(() => playCards(state, 0, [1], { as: { rank: 'calm', suit: 'tide' } }), /can't become/);
@@ -571,7 +655,8 @@ test('幻灯: 攻撃を受けているときは防御札などに化けられる
     hands: [[card(1, null, 'phantom'), filler(9)], [filler(2)], [filler(3)]], rank: 'surge', pending: 2,
   });
   const ranks = phantomOptions(state).map((o) => o.rank);
-  assert.deepEqual(ranks.sort(), ['breakwater', 'maelstrom', 'mirage', 'mooring', 'rebound', 'surge'].sort());
+  // Standard で採用している札にだけ化けられる
+  assert.deepEqual(ranks.sort(), ['mooring', 'rebound', 'surge']);
   playCards(state, 0, [1], { as: { rank: 'rebound' } });
   assert.equal(state.current, 2);
   assert.equal(state.pendingDraw, 2);

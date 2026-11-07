@@ -49,7 +49,7 @@ test('追加の札は既定でオフで、標準の山札と友だち対戦に�
     assert.ok(DEFAULT_RULESET.cards[rank].copies > 0, rank);
   }
   const ranks = new Set(buildDeck().map((c) => c.rank));
-  assert.equal(buildDeck().length, 129);
+  assert.equal(buildDeck().length, 108);
   for (const rank of EXTRA_RANKS) assert.ok(!ranks.has(rank), rank);
   const { state } = createGame({ playerCount: 2, randInt: seeded(1) });
   assert.ok(phantomOptions(state).every((o) => !EXTRA_RANKS.includes(o.rank)));
@@ -59,10 +59,10 @@ test('オンにした札だけが山札に入り、提案した枚数になる',
   const ruleset = structuredClone(DEFAULT_RULESET);
   ruleset.cards.harpoon.enabled = true;
   const deck = buildDeck(ruleset);
-  assert.equal(deck.length, 132);
+  assert.equal(deck.length, 111);
   assert.equal(deck.filter((c) => c.rank === 'harpoon').length, 3);
-  assert.deepEqual(deck.slice(0, 129), buildDeck());
-  assert.equal(buildDeck(allExtras()).length, 129 + 2 + 2 + 2 + 3 + 2 + 2 + 3 + 3 + 2 + 2);
+  assert.deepEqual(deck.slice(0, 108), buildDeck());
+  assert.equal(buildDeck(allExtras()).length, 108 + 2 + 2 + 2 + 3 + 2 + 2 + 3 + 3 + 2 + 2);
 });
 
 test('追加の札がない保存データは、オフとして読み込める', () => {
@@ -461,6 +461,7 @@ test('Score Tax: 自分が最高得点か同点なら何も起きない', () => 
 
 test('Score Tax: 奪って終了点数に届いたら、そのラウンドの終わりに最高得点の人が勝つ', () => {
   const state = game(3, [[wild(1, 'harbortax'), num(2)], [num(3, 1, 'lamp'), num(9)], [num(4, 1, 'lamp')]]);
+  state.target = 200;
   state.scores = [190, 195, 0];
   playCards(state, 0, [1], { suit: 'lamp' });
   assert.equal(state.scores[0], 210);

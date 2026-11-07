@@ -7,7 +7,7 @@ import {
   buildDeck, EXTRA_RANKS, isDefaultRuleset, isRankInDeck, SUIT_CHOOSING_RANKS, TARGETING_RANKS,
 } from './ruleset.js';
 import {
-  applyCardColors, createThemeStore, DEFAULT_DESIGN, resolveNames, validateDesign,
+  applyCardColors, createThemeStore, DEFAULT_DESIGN, resolveNames, rulesetForGame, validateDesign,
 } from './theme-store.js';
 import { createThemeEditor } from './theme-editor.js';
 
@@ -15,7 +15,7 @@ const RANKS = {
   calm: { help: 'Skips the next player.' },
   turnback: { help: 'Reverses the turn order. With two players, it skips your opponent.' },
   surge: { help: 'The next player draws 2. They can pass it on by stacking another {surge}.' },
-  pilot: { help: 'Can bring one number card, {calm}, {turnback}, or {surge} of any color. The brought card sets the color and its effect applies.' },
+  pilot: { help: 'Must bring one card of any color: a number card or any special card except {mooring}, {breakwater}, or {rebound}. The brought card sets the color and its effect applies. You can stack more {pilot} cards on top.' },
   crosscurrent: { help: 'Playable when the current color is one of its two colors. Choose which of the two comes next, and optionally skip the next player, reverse the order, or both.' },
   compass: { help: 'Play it anytime and choose the next color.' },
   tailwind: { help: 'Choose the next color, then play one more card or pass.' },
@@ -27,7 +27,7 @@ const RANKS = {
   breakwater: { help: 'Cancels a draw attack and lets you choose the next color. You can also play it anytime as a color change.' },
   rebound: { help: 'Play it only when a draw attack hits you. It sends the same number of cards back to whoever last attacked.' },
   mirage: { help: "Copies the card on the table, including its effect. It can't answer a {bore}, a {tempest}, or a {rebound}." },
-  phantom: { help: "Becomes any card except a number card or {spirit}, following that card's rules. Its points always count if it's left in your hand." },
+  phantom: { help: "Becomes any card except a number card, following that card's rules. Its points always count if it's left in your hand." },
   spirit: { help: 'Play it as your last card to go out at once, even under attack. If someone else goes out while you hold it, only your number cards and {phantom} cards count against you.' },
   hightide: { help: 'Choose the next color. All points won and lost this round are doubled. Each one played doubles them again, up to 8 times.' },
   undertow: { help: 'Choose the next color and an opponent, then swap your whole hand with theirs.' },
@@ -43,6 +43,7 @@ const RANKS = {
 const WILD_RANKS = ['compass', 'tailwind', 'maelstrom', 'bore', 'tempest', 'strand', 'mooring', 'breakwater', 'rebound', 'mirage', 'phantom', 'spirit', ...EXTRA_RANKS];
 const CHAIN_RANKS = ['calm', 'turnback', 'surge'];
 const OFFLOAD_COUNT = 2;
+const NOT_ESCORT = ['mooring', 'breakwater', 'rebound'];
 const SUITED_RANKS = ['calm', 'turnback', 'surge', 'pilot'];
 const isChainable = (rank) => typeof rank === 'number' || CHAIN_RANKS.includes(rank);
 const SUIT_ORDER = ['tide', 'lamp', 'reed', 'shell'];
@@ -384,7 +385,9 @@ function renderLobby() {
   $('lobbyShare').hidden = !isDefaultRuleset(room.ruleset);
   $('targetField').hidden = room.solo;
   $('lobbyTheme').hidden = !(room.solo && humans === 1);
-  $('lobbyThemeNote').textContent = `First to ${room.target} points, with a deck of ${cardCount(buildDeck(room.ruleset).length)}.`;
+  $('lobbyThemeNote').textContent = themeStore.active().randomCards
+    ? `First to ${room.target} points, with a random half of the special cards each game.`
+    : `First to ${room.target} points, with a deck of ${cardCount(buildDeck(room.ruleset).length)}.`;
   renderThemeSelects();
   const list = $('seatList');
   list.replaceChildren();
@@ -748,6 +751,8 @@ function commitPlay() {
     skip: false,
     reverse: false,
     escortId: null,
+    escortAs: null,
+    extraPilots: [],
     give: [],
   };
   if (optionNeeds().none) sendOptions();
@@ -761,29 +766,46 @@ function commitPlay() {
 
 // 今の選択内容で、札の効果と追加で決めることを求める
 function optionNeeds() {
-  const { first, as } = app.options;
+  const {
+    first, as, escortId, escortAs, extraPilots,
+  } = app.options;
   const { game } = app;
   const phantom = first.rank === 'phantom';
-  const rank = phantom ? as?.rank ?? null : first.rank;
+  const lead = phantom ? as?.rank ?? null : first.rank;
+  const escort = lead === 'pilot';
+  const escortCard = escort ? game.hand.find((c) => c.id === escortId) ?? null : null;
+  const escortPhantom = escortCard?.rank === 'phantom';
+  // 水先で出すときは、付き添いの札が実際に働く
+  let rank = lead;
+  if (escort) rank = escortPhantom ? escortAs?.rank ?? null : escortCard?.rank ?? null;
   const effect = rank === 'mirage' ? game.activeRank : rank;
   const asSuits = phantom && as ? game.phantomOptions.find((o) => o.rank === as.rank)?.suits ?? null : null;
+  const escortAsSuits = escortPhantom && escortAs
+    ? game.escortPhantomOptions.find((o) => o.rank === escortAs.rank)?.suits ?? null : null;
 
   let suits = null;
   if (SUIT_CHOOSING_RANKS.includes(effect)) suits = game.suits;
-  else if (effect === 'crosscurrent' && rank !== 'mirage') suits = first.suits ?? game.suits;
+  else if (effect === 'crosscurrent' && rank !== 'mirage') suits = (escortCard ?? first).suits ?? game.suits;
 
   const target = TARGETING_RANKS.includes(effect);
-  const give = effect === 'offload' ? Math.min(OFFLOAD_COUNT, game.hand.length - 1) : 0;
+  const played = 1 + (escort ? 1 + extraPilots.length : 0);
+  const give = effect === 'offload' ? Math.min(OFFLOAD_COUNT, game.hand.length - played) : 0;
   const flow = effect === 'tempest' || effect === 'crosscurrent';
-  const escort = effect === 'pilot' && game.hand.some((c) => c.id !== first.id && isChainable(c.rank));
   const none = !phantom && !suits && !target && !flow && !escort;
-  return { phantom, rank, effect, asSuits, suits, target, flow, escort, give, none };
+  return {
+    phantom, rank, effect, asSuits, suits, target, flow, escort, escortPhantom, escortAsSuits, give, none,
+  };
 }
 
 function optionsComplete(needs) {
-  const { as, suit, target, give } = app.options;
+  const {
+    as, suit, target, give, escortId, escortAs,
+  } = app.options;
   if (needs.phantom && !as) return false;
   if (needs.asSuits && !as.suit) return false;
+  if (needs.escort && escortId === null) return false;
+  if (needs.escortPhantom && !escortAs) return false;
+  if (needs.escortAsSuits && !escortAs.suit) return false;
   if (needs.suits && !suit) return false;
   if (needs.target && target === null) return false;
   if (give.length !== needs.give) return false;
@@ -792,9 +814,9 @@ function optionsComplete(needs) {
 
 function sendOptions() {
   const o = app.options;
-  const cardIds = o.escortId === null ? o.cardIds : [o.first.id, o.escortId];
+  const cardIds = o.escortId === null ? o.cardIds : [o.first.id, ...o.extraPilots, o.escortId];
   send({
-    t: 'play', cardIds, suit: o.suit, as: o.as, target: o.target, skip: o.skip, reverse: o.reverse, give: o.give,
+    t: 'play', cardIds, suit: o.suit, as: o.as, escortAs: o.escortAs, target: o.target, skip: o.skip, reverse: o.reverse, give: o.give,
   });
   app.options = null;
   app.selection = [];
@@ -853,6 +875,8 @@ function renderOptions() {
         o.skip = false;
         o.reverse = false;
         o.escortId = null;
+        o.escortAs = null;
+        o.extraPilots = [];
         o.give = [];
       })));
     }
@@ -863,6 +887,63 @@ function renderOptions() {
     const row = el('div', 'opt-row');
     for (const suit of needs.asSuits) {
       row.append(optionButton(suitName(suit), o.as.suit === suit, () => refresh(() => { o.as.suit = suit; })));
+    }
+    body.append(optionSection('Its color', row));
+  }
+  if (needs.escort) {
+    const resetChoices = () => {
+      o.suit = null;
+      o.target = null;
+      o.skip = false;
+      o.reverse = false;
+      o.give = [];
+    };
+    const box = el('div', 'escorts');
+    for (const card of sortedHand(game.hand)) {
+      if (card.id === o.first.id || NOT_ESCORT.includes(card.rank)) continue;
+      const isPilot = card.rank === 'pilot';
+      // 船霊は、出しきって上がれるときだけ連れて出せる
+      if (card.rank === 'spirit' && game.hand.length !== o.extraPilots.length + 2) continue;
+      const node = cardElement(card, 'button');
+      node.setAttribute('aria-pressed', String(isPilot ? o.extraPilots.includes(card.id) : o.escortId === card.id));
+      node.addEventListener('click', () => refresh(() => {
+        resetChoices();
+        if (isPilot) {
+          o.extraPilots = o.extraPilots.includes(card.id)
+            ? o.extraPilots.filter((id) => id !== card.id) : [...o.extraPilots, card.id];
+          // 重ねた結果、船霊では出しきれなくなったら選び直す
+          const chosen = game.hand.find((c) => c.id === o.escortId);
+          if (chosen?.rank === 'spirit' && game.hand.length !== o.extraPilots.length + 2) o.escortId = null;
+        } else {
+          o.escortId = card.id;
+          o.escortAs = null;
+        }
+      }));
+      box.append(node);
+    }
+    body.append(optionSection('Bring a card', box));
+    if (game.hand.some((c) => c.id !== o.first.id && c.rank === 'pilot')) {
+      body.append(el('p', '', `You can also pick more ${rankName('pilot')} cards to stack.`));
+    }
+  }
+  if (needs.escortPhantom) {
+    const row = el('div', 'opt-row');
+    for (const option of game.escortPhantomOptions) {
+      row.append(optionButton(rankName(option.rank), o.escortAs?.rank === option.rank, () => refresh(() => {
+        o.escortAs = { rank: option.rank };
+        o.suit = null;
+        o.target = null;
+        o.skip = false;
+        o.reverse = false;
+        o.give = [];
+      })));
+    }
+    body.append(optionSection('Which card should the brought card become?', row));
+  }
+  if (needs.escortAsSuits) {
+    const row = el('div', 'opt-row');
+    for (const suit of needs.escortAsSuits) {
+      row.append(optionButton(suitName(suit), o.escortAs.suit === suit, () => refresh(() => { o.escortAs.suit = suit; })));
     }
     body.append(optionSection('Its color', row));
   }
@@ -904,24 +985,10 @@ function renderOptions() {
     const reverseLabel = game.players.length === 2 ? 'Reverse turn order (skips your opponent with two players)' : 'Reverse turn order';
     body.append(optionSection('Turn order', check('Skip the next player', 'skip'), check(reverseLabel, 'reverse')));
   }
-  if (needs.escort) {
-    const box = el('div', 'escorts');
-    const none = optionButton('None', o.escortId === null, () => refresh(() => { o.escortId = null; }));
-    none.classList.add('none');
-    box.append(none);
-    for (const card of sortedHand(game.hand)) {
-      if (card.id === o.first.id || !isChainable(card.rank)) continue;
-      const node = cardElement(card, 'button');
-      node.setAttribute('aria-pressed', String(o.escortId === card.id));
-      node.addEventListener('click', () => refresh(() => { o.escortId = card.id; }));
-      box.append(node);
-    }
-    body.append(optionSection('Bring a card', box));
-  }
   if (needs.give > 0) {
     const box = el('div', 'escorts');
     for (const card of sortedHand(game.hand)) {
-      if (card.id === o.first.id) continue;
+      if (card.id === o.first.id || card.id === o.escortId || o.extraPilots.includes(card.id)) continue;
       const node = cardElement(card, 'button');
       node.setAttribute('aria-pressed', String(o.give.includes(card.id)));
       node.addEventListener('click', () => refresh(() => {
@@ -963,8 +1030,8 @@ function eventText(event) {
     case 'play': {
       const names = event.cards.map(cardName).join(' and ');
       const effectName = typeof event.effect === 'number' ? event.effect : rankName(event.effect);
-      const copied = event.cards[0].rank === 'mirage' ? ` (copied ${effectName})` : '';
-      const shown = event.as ? ` (as ${rankName(event.as)})` : '';
+      const copied = event.cards[event.cards.length - 1].rank === 'mirage' ? ` (copied ${effectName})` : '';
+      const shown = [event.as, event.escortAs].filter(Boolean).map((rank) => ` (as ${rankName(rank)})`).join('');
       const target = event.target !== null && event.target !== undefined ? ` Target: ${seatObject(event.target)}.` : '';
       const suit = event.suit ? ` The color is now ${suitName(event.suit)}.` : '';
       return `${who} played ${names}${copied}${shown}.${target}${suit}`;
@@ -1212,7 +1279,10 @@ function chainsText(ruleset) {
 function renderRules() {
   const ruleset = currentRuleset();
   $('rulesChains').textContent = chainsText(ruleset);
-  $('rulesScoring').textContent = scoringText(ruleset);
+  // 対局前は札が決まっていないので、対局ごとに半分になることを伝える
+  const randomNote = !app.room && themeStore.active().randomCards
+    ? ' This theme uses a random half of the cards listed above each game.' : '';
+  $('rulesScoring').textContent = `${scoringText(ruleset)}${randomNote}`;
   const rules = $('rulesCards');
   rules.replaceChildren();
   for (const rank of Object.keys(RANKS)) {
@@ -1270,7 +1340,7 @@ function syncRoomRuleset() {
   const { room } = app;
   if (!room?.solo || room.status !== 'lobby') return;
   if (room.seats.filter((s) => s.kind === 'human').length > 1) return;
-  send({ t: 'setRuleset', ruleset: themeStore.active().ruleset });
+  send({ t: 'setRuleset', ruleset: rulesetForGame(themeStore.active()) });
 }
 
 function selectTheme(id) {
@@ -1373,7 +1443,7 @@ function bindEvents() {
       cpu: app.soloCpu,
       difficulty: app.soloDifficulty,
       autoStart: true,
-      ruleset: themeStore.active().ruleset,
+      ruleset: rulesetForGame(themeStore.active()),
     });
   });
   $('createBtn').addEventListener('click', () => send({ t: 'create', name: playerName() }));

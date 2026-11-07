@@ -1,6 +1,6 @@
 // テーマ(ルール・札構成・デザインの組み合わせ)の検証と、ブラウザへの保存を受け持つ。
 import {
-  DEFAULT_RULESET, SIMPLE_RULESET, SPECIAL_RANKS, SUITS, validateRuleset,
+  ARBITRARY_RULESET, DEFAULT_RULESET, randomCardSelection, ROYALE_RULESET, SIMPLE_RULESET, SPECIAL_RANKS, SUITS, validateRuleset,
 } from './ruleset.js';
 import {
   DEFAULT_LOOK, DEFAULT_NAMES, LOOKS, NAME_SETS,
@@ -30,15 +30,23 @@ export const DEFAULT_DESIGN = deepFreeze({
   nameOverrides: { suits: {}, ranks: {} },
 });
 
+const builtin = (id, name, ruleset, extra = {}) => ({
+  id, name, builtin: true, ruleset: structuredClone(ruleset), design: structuredClone(DEFAULT_DESIGN), ...extra,
+});
+
 export const BUILTIN_THEMES = deepFreeze([
-  {
-    id: 'standard', name: 'Standard', builtin: true, ruleset: structuredClone(DEFAULT_RULESET), design: structuredClone(DEFAULT_DESIGN),
-  },
-  {
-    id: 'simple', name: 'Simple', builtin: true, ruleset: structuredClone(SIMPLE_RULESET), design: structuredClone(DEFAULT_DESIGN),
-  },
+  builtin('simple', 'Simple', SIMPLE_RULESET),
+  builtin('standard', 'Standard', DEFAULT_RULESET),
+  builtin('royale', 'Royale', ROYALE_RULESET),
+  // randomCards のテーマは、対局を始めるたびに使う札を選び直す
+  builtin('arbitrary', 'Arbitrary', ARBITRARY_RULESET, { randomCards: true }),
 ]);
-export const DEFAULT_THEME_ID = BUILTIN_THEMES[0].id;
+export const DEFAULT_THEME_ID = 'standard';
+
+// 対局の開始時に使うルールを決める
+export function rulesetForGame(theme, randInt) {
+  return theme.randomCards ? randomCardSelection(theme.ruleset, randInt) : theme.ruleset;
+}
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 

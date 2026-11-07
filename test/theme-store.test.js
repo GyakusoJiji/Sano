@@ -49,7 +49,7 @@ after(() => {
 
 test('組み込みテーマがあり、未保存なら Standard が選ばれる', () => {
   const themes = store.createThemeStore(memoryStorage());
-  assert.deepEqual(themes.list().map((t) => t.name), ['Standard', 'Simple']);
+  assert.deepEqual(themes.list().map((t) => t.name), ['Simple', 'Standard', 'Royale', 'Arbitrary']);
   assert.equal(themes.active().id, 'standard');
   assert.deepEqual(themes.active().ruleset, DEFAULT_RULESET);
 });
@@ -90,7 +90,7 @@ test('上書き・削除ができ、組み込みテーマは変更できない',
 
   const updated = themes.save({ ...theme, name: 'Renamed' });
   assert.equal(updated.theme.id, theme.id);
-  assert.equal(themes.list().length, 3);
+  assert.equal(themes.list().length, 5);
   assert.equal(themes.get(theme.id).name, 'Renamed');
 
   assert.equal(themes.save(newTheme({ id: 'standard' })).theme, null);
@@ -100,7 +100,7 @@ test('上書き・削除ができ、組み込みテーマは変更できない',
 
   assert.equal(themes.remove(theme.id), true);
   assert.equal(themes.active().id, 'standard');
-  assert.equal(store.createThemeStore(storage).list().length, 2);
+  assert.equal(store.createThemeStore(storage).list().length, 4);
 });
 
 test('名前の重複や不正な内容は保存しない', () => {
@@ -114,7 +114,7 @@ test('名前の重複や不正な内容は保存しない', () => {
   badRules.scoring.target = 1;
   assert.equal(themes.save(newTheme({ name: 'A', ruleset: badRules })).theme, null);
   assert.equal(themes.save(newTheme({ name: 'B', design: design((d) => { d.look = 'nope'; }) })).theme, null);
-  assert.equal(themes.list().length, 3);
+  assert.equal(themes.list().length, 5);
 });
 
 test('保存できるテーマの数に上限がある', () => {
@@ -132,7 +132,7 @@ test('壊れたテーマだけを捨てて、残りを読み込む', () => {
   ];
   for (const text of cases) {
     const themes = store.createThemeStore(memoryStorage({ 'sano.themes.v1': text }));
-    assert.equal(themes.list().length, 2, text);
+    assert.equal(themes.list().length, 4, text);
   }
   const mixed = JSON.stringify([
     null,
@@ -148,7 +148,7 @@ test('壊れたテーマだけを捨てて、残りを読み込む', () => {
     'sano.themes.v1': mixed,
     'sano.activeTheme': 'no-rules',
   }));
-  assert.deepEqual(themes.list().map((t) => t.name), ['Standard', 'Simple', 'Good']);
+  assert.deepEqual(themes.list().map((t) => t.name), ['Simple', 'Standard', 'Royale', 'Arbitrary', 'Good']);
   assert.equal(themes.active().id, 'standard');
 });
 

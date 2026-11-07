@@ -5,7 +5,7 @@ import WebSocket from 'ws';
 import { createApp } from '../server/app.js';
 import { chooseMove } from '../server/ai.js';
 import { sanitizeName } from '../server/room.js';
-import { DEFAULT_RULESET, SPECIAL_RANKS } from '../server/ruleset.js';
+import { DEFAULT_RULESET, NUMBERS, SPECIAL_RANKS } from '../server/ruleset.js';
 
 const FAST = {
   cpuMinMs: 1,
@@ -99,6 +99,7 @@ test('画面が使うルールの定義を配信し、テーマのルールでCP
       ruleset.scoring.values[rank] = 200;
       ruleset.cards[rank].enabled = false;
     }
+    for (const n of NUMBERS) ruleset.cards.numbers.copies[n] = 2; // 山札の下限を満たす
     const me = new Client(port);
     await me.opened;
     me.send({

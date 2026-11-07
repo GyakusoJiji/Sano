@@ -7,7 +7,8 @@ import {
 import { chooseMove } from '../server/ai.js';
 import { RoomManager } from '../server/room.js';
 import {
-  buildDeck, COLORED_RANKS, deckSuits, DEFAULT_RULESET, EXTRA_RANKS, isDefaultRuleset, LIMITS, SIMPLE_RULESET,
+  ARBITRARY_RULESET, buildDeck, COLORED_RANKS, deckSuits, DEFAULT_RULESET, EXTRA_RANKS, isDefaultRuleset, LIMITS,
+  randomCardSelection, ROYALE_RULESET, SIMPLE_RULESET,
   SPECIAL_RANKS, validateRuleset, WILDS,
 } from '../server/ruleset.js';
 
@@ -31,22 +32,27 @@ const seeded = (seed) => {
 };
 const card = (id, suit, rank) => ({ id, suit, rank });
 
-// 変更前の固定の組み立て方。既定のルールではこれと完全に同じ順序でなければならない
-function legacyDeck() {
+// Standard の構成。既定のルールではこれと完全に同じ順序でなければならない
+function standardDeck() {
   const cards = [];
   const add = (c) => cards.push({ id: cards.length, ...c });
   for (const suit of SUITS) {
     for (let copy = 0; copy < 2; copy++) {
-      for (const rank of NUMBERS) add({ suit, rank });
-      for (const rank of ['calm', 'turnback', 'surge']) add({ suit, rank });
+      for (const rank of NUMBERS) {
+        const copies = rank >= 1 && rank <= 6 ? 2 : 1;
+        const omitted = rank === 0 && (suit === 'reed' || suit === 'shell');
+        if (copy < copies && !omitted) add({ suit, rank });
+      }
+      for (const rank of ['calm', 'turnback']) if (copy === 0) add({ suit, rank });
+      add({ suit, rank: 'surge' });
     }
     add({ suit, rank: 'pilot' });
   }
-  SUITS.forEach((a, i) => {
-    for (const b of SUITS.slice(i + 1)) add({ suit: null, suits: [a, b], rank: 'crosscurrent' });
-  });
+  for (const suits of [['tide', 'shell'], ['lamp', 'reed']]) {
+    for (let i = 0; i < 3; i++) add({ suit: null, suits, rank: 'crosscurrent' });
+  }
   const counts = {
-    compass: 4, maelstrom: 4, mirage: 2, breakwater: 2, tailwind: 3, bore: 3, tempest: 2, strand: 2, mooring: 3, rebound: 2, phantom: 2, spirit: 2,
+    compass: 3, tailwind: 2, bore: 3, tempest: 2, strand: 2, mooring: 2, rebound: 2, phantom: 2, spirit: 2,
   };
   for (const [rank, count] of Object.entries(counts)) {
     for (let i = 0; i < count; i++) add({ suit: null, rank });
@@ -81,9 +87,9 @@ function playOut(ruleset, { playerCount, seed, difficulty = 'hard' }) {
   return state;
 }
 
-test('既定のルールは、変更前と同じ順序の129枚を作る', () => {
-  assert.deepEqual(buildDeck(), legacyDeck());
-  assert.equal(buildDeck(DEFAULT_RULESET).length, 129);
+test('既定のルールは、Standard の順序で108枚を作る', () => {
+  assert.deepEqual(buildDeck(), standardDeck());
+  assert.equal(buildDeck(DEFAULT_RULESET).length, 108);
   assert.equal(isDefaultRuleset(valid(clone())), true);
 });
 
@@ -94,6 +100,7 @@ test('札の種類ごとの枚数と色数が山札に反映される', () => {
     r.cards.numbers.copies[8] = 0;
     r.cards.surge.colors = 1;
     r.cards.surge.copies = 4;
+    r.cards.crosscurrent.fixedPairs = false;
     r.cards.crosscurrent.colors = 3;
     r.cards.crosscurrent.copies = 2;
     r.cards.compass.copies = 7;
@@ -114,17 +121,187 @@ test('採用しない札は山札に入らず、オンに戻すと枚数が戻�
     for (const rank of SPECIAL_RANKS) r.cards[rank].enabled = false;
   });
   const deck = buildDeck(off);
-  assert.equal(deck.length, 64);
+  assert.equal(deck.length, 62);
   assert.ok(deck.every((c) => typeof c.rank === 'number'));
-  for (const rank of SPECIAL_RANKS) off.cards[rank].enabled = !EXTRA_RANKS.includes(rank);
-  assert.deepEqual(buildDeck(off), legacyDeck());
+  for (const rank of SPECIAL_RANKS) off.cards[rank].enabled = DEFAULT_RULESET.cards[rank].enabled;
+  assert.deepEqual(buildDeck(off), standardDeck());
 });
 
-test('組み込みの Simple は基本の特殊札だけを使う', () => {
+test('Simple: 基本の5種類だけを使い、200点で終わる', () => {
   assert.deepEqual(valid(structuredClone(SIMPLE_RULESET)), SIMPLE_RULESET);
-  const ranks = new Set(buildDeck(SIMPLE_RULESET).map((c) => c.rank));
-  for (const rank of ['calm', 'turnback', 'surge', 'compass', 'maelstrom']) assert.ok(ranks.has(rank), rank);
-  for (const rank of ['pilot', 'crosscurrent', 'phantom', 'spirit']) assert.ok(!ranks.has(rank), rank);
+  const deck = buildDeck(SIMPLE_RULESET);
+  const specials = new Set(deck.filter((c) => typeof c.rank !== 'number').map((c) => c.rank));
+  assert.deepEqual([...specials].sort(), ['calm', 'compass', 'maelstrom', 'surge', 'turnback']);
+  assert.equal(deck.length, 108);
+  const copies = (n) => deck.filter((c) => c.rank === n).length;
+  assert.equal(copies(0), 4);
+  for (const n of [1, 5, 9]) assert.equal(copies(n), 8);
+  const { scoring } = SIMPLE_RULESET;
+  assert.equal(scoring.target, 200);
+  assert.equal(scoring.chainBonus, 0);
+  assert.equal(scoring.values.surge, 20);
+  assert.equal(scoring.values.maelstrom, 50);
+});
+
+test('Standard: 指定された14種類の特殊札で500点。数字62枚、色のある札26枚、色のない札20枚', () => {
+  assert.equal(DEFAULT_RULESET.scoring.target, 500);
+  const deck = buildDeck(DEFAULT_RULESET);
+  assert.deepEqual(deck, standardDeck());
+  const specials = deck.filter((c) => typeof c.rank !== 'number');
+  assert.deepEqual([...new Set(specials.map((c) => c.rank))].sort(), [
+    'bore', 'calm', 'compass', 'crosscurrent', 'mooring', 'phantom', 'pilot',
+    'rebound', 'spirit', 'strand', 'surge', 'tailwind', 'tempest', 'turnback',
+  ]);
+  assert.equal(deck.length - specials.length, 62);
+  assert.equal(specials.filter((c) => c.suit || c.suits).length, 26);
+  assert.equal(specials.filter((c) => !c.suit && !c.suits).length, 20);
+  for (const rank of [...EXTRA_RANKS, 'maelstrom', 'mirage', 'breakwater']) {
+    assert.equal(DEFAULT_RULESET.cards[rank].enabled, false, rank);
+  }
+});
+
+test('2色の札: 決まった2組だけにできて、指定しなければすべての組み合わせになる', () => {
+  const pairsOf = (ruleset) => [...new Set(buildDeck(ruleset)
+    .filter((c) => c.rank === 'crosscurrent').map((c) => c.suits.join('/')))].sort();
+  assert.deepEqual(pairsOf(DEFAULT_RULESET), ['lamp/reed', 'tide/shell']);
+  // 古い保存データは指定がないので、すべての組み合わせのまま
+  const old = clone();
+  delete old.cards.crosscurrent.fixedPairs;
+  const loaded = valid(old);
+  assert.equal(loaded.cards.crosscurrent.fixedPairs, false);
+  assert.equal(pairsOf(loaded).length, 6);
+  // 3色以下では2組に分けられないので、使う色のすべての組み合わせになる
+  const threeColors = make((r) => { r.cards.crosscurrent.colors = 3; });
+  assert.equal(pairsOf(valid(threeColors)).length, 3);
+  // 組以外の色が場なら出せず、組の色の中からしか選べない
+  const { state } = createGame({ playerCount: 2, randInt: seeded(2) });
+  const pair = {
+    id: 1, suit: null, suits: ['tide', 'shell'], rank: 'crosscurrent',
+  };
+  state.current = 0;
+  state.hands = [[pair, card(2, 'reed', 3)], [card(3, 'reed', 4)]];
+  state.activeRank = 5;
+  state.activeSuit = 'lamp';
+  assert.deepEqual(viewFor(state, 0).legal, []);
+  state.activeSuit = 'tide';
+  assert.deepEqual(viewFor(state, 0).legal, [1]);
+  assert.throws(() => playCards(state, 0, [1], { suit: 'lamp' }), /next color/);
+  // 色を維持して、飛ばすも逆回しも付けずに出せる
+  playCards(state, 0, [1], { suit: 'tide' });
+  assert.equal(state.activeSuit, 'tide');
+  assert.equal(state.current, 1);
+});
+
+test('Phantom は最後の1枚なら Spirit に化けて上がれるが、途中では化けられない', () => {
+  const { state } = createGame({ playerCount: 2, randInt: seeded(5) });
+  state.current = 0;
+  state.hands = [[card(1, null, 'phantom')], [card(2, 'reed', 7)]];
+  state.activeSuit = 'tide';
+  state.activeRank = 5;
+  state.pendingDraw = 4;
+  state.pendingStackable = true;
+  assert.ok(phantomOptions(state).some((o) => o.rank === 'spirit'));
+  playCards(state, 0, [1], { as: { rank: 'spirit' } });
+  assert.equal(state.result.winner, 0);
+
+  const early = createGame({ playerCount: 2, randInt: seeded(6) }).state;
+  early.current = 0;
+  early.hands = [[card(1, null, 'phantom'), card(3, 'reed', 2)], [card(2, 'reed', 7)]];
+  assert.ok(!phantomOptions(early).some((o) => o.rank === 'spirit'));
+  assert.throws(() => playCards(early, 0, [1], { as: { rank: 'spirit' } }), /can't become/);
+});
+
+test('数字札の除外: 指定の札だけを除き、不正な指定は保存しない', () => {
+  assert.equal(DEFAULT_RULESET.cards.numbers.omit.length, 2);
+  const none = make((r) => { r.cards.numbers.omit = []; });
+  assert.equal(buildDeck(valid(none)).filter((c) => typeof c.rank === 'number').length, 64);
+  // 古い保存データには除外の指定がない
+  const old = clone();
+  delete old.cards.numbers.omit;
+  assert.deepEqual(valid(old).cards.numbers.omit, []);
+  for (const omit of ['x', [{ suit: 'gold', rank: 1 }], [{ suit: 'tide', rank: 10 }], [null]]) {
+    assert.equal(validateRuleset(make((r) => { r.cards.numbers.omit = omit; })).ruleset, null, JSON.stringify(omit));
+  }
+  // 除外で数字札がなくなる構成は作れない
+  const empty = make((r) => {
+    r.cards.numbers.colors = 1;
+    for (const n of NUMBERS) r.cards.numbers.copies[n] = 0;
+    r.cards.numbers.copies[3] = 1;
+    r.cards.numbers.omit = [{ suit: 'tide', rank: 3 }];
+  });
+  assert.match(validateRuleset(empty).errors[0].message, /number card/);
+});
+
+test('数字札は0から9まであり、0も場に合わせて出せて、点数は0点になる', () => {
+  assert.deepEqual(NUMBERS, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const ranks = new Set(buildDeck().filter((c) => typeof c.rank === 'number').map((c) => c.rank));
+  assert.deepEqual([...ranks].sort((a, b) => a - b), NUMBERS);
+
+  const { state } = createGame({ playerCount: 2, randInt: seeded(4) });
+  state.current = 0;
+  state.activeSuit = 'lamp';
+  state.activeRank = 0;
+  state.hands = [[card(1, 'tide', 0), card(2, 'tide', 9), card(3, 'tide', 5)], [card(4, 'reed', 0), card(5, 'reed', 9)]];
+  assert.deepEqual(viewFor(state, 0).legal, [1]);
+  playCards(state, 0, [1], {});
+  assert.equal(state.activeRank, 0);
+  assert.equal(state.activeSuit, 'tide');
+  assert.equal(handValue([card(6, 'reed', 0), card(7, 'reed', 9)]), 9);
+  // 0 も連続出しできる
+  state.current = 1;
+  assert.deepEqual(viewFor(state, 1).legal, [4]);
+  playCards(state, 1, [4], {});
+  assert.equal(state.activeRank, 0);
+});
+
+test('数字が1から8だったころの保存データは、0と9を0枚として読む', () => {
+  const old = clone();
+  delete old.cards.numbers.copies[0];
+  delete old.cards.numbers.copies[9];
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) old.cards.numbers.copies[n] = 2;
+  const ruleset = valid(old);
+  assert.equal(ruleset.cards.numbers.copies[0], 0);
+  assert.equal(ruleset.cards.numbers.copies[9], 0);
+  const ranks = new Set(buildDeck(ruleset).map((c) => c.rank));
+  assert.ok(!ranks.has(0) && !ranks.has(9) && ranks.has(8));
+});
+
+test('Royale: すべての札を使い、1000点で終わる', () => {
+  assert.deepEqual(valid(structuredClone(ROYALE_RULESET)), ROYALE_RULESET);
+  assert.equal(ROYALE_RULESET.scoring.target, 1000);
+  for (const rank of SPECIAL_RANKS) assert.equal(ROYALE_RULESET.cards[rank].enabled, true, rank);
+  assert.equal(buildDeck(ROYALE_RULESET).length, 139);
+});
+
+test('Arbitrary: 500点で、対局ごとに特殊札の半分を無作為に選ぶ', () => {
+  assert.equal(ARBITRARY_RULESET.scoring.target, 500);
+  const half = Math.ceil(SPECIAL_RANKS.length / 2);
+  const picks = new Set();
+  for (let seed = 1; seed <= 40; seed++) {
+    const ruleset = valid(randomCardSelection(ARBITRARY_RULESET, seeded(seed)));
+    const on = SPECIAL_RANKS.filter((rank) => ruleset.cards[rank].enabled);
+    assert.equal(on.length, half);
+    assert.equal(ruleset.scoring.target, 500);
+    picks.add(on.join());
+  }
+  assert.ok(picks.size > 30, '毎回違う組み合わせになる');
+  // 元の構成は変更しない
+  for (const rank of SPECIAL_RANKS) assert.equal(ARBITRARY_RULESET.cards[rank].enabled, true);
+});
+
+test('組み込みの4テーマは、CPU 同士で最後まで対局できる', () => {
+  const shorter = (ruleset) => {
+    const copy = structuredClone(ruleset);
+    copy.scoring.target = Math.min(copy.scoring.target, 200);
+    return copy;
+  };
+  for (const ruleset of [SIMPLE_RULESET, DEFAULT_RULESET, ROYALE_RULESET]) {
+    for (const playerCount of [2, 4, 6]) playOut(shorter(ruleset), { playerCount, seed: playerCount });
+  }
+  for (let seed = 1; seed <= 12; seed++) {
+    const ruleset = randomCardSelection(ARBITRARY_RULESET, seeded(seed));
+    playOut(shorter(ruleset), { playerCount: 2 + (seed % 5), seed });
+  }
 });
 
 test('validateRuleset は範囲の境界を正しく判定する', () => {
@@ -179,7 +356,7 @@ test('山札の枚数と数字札の条件を検証し、余分な項目は取�
   const tooFew = make((r) => {
     for (const rank of SPECIAL_RANKS) r.cards[rank].enabled = false;
     r.cards.numbers.colors = 1;
-    for (const n of NUMBERS) r.cards.numbers.copies[n] = 5; // 40枚で6人分に足りない
+    for (const n of NUMBERS) r.cards.numbers.copies[n] = 4; // 40枚で6人分に足りない
   });
   const result = validateRuleset(tooFew);
   assert.equal(result.deckSize, 40);

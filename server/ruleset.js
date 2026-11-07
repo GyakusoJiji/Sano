@@ -1,6 +1,6 @@
 // 変更できるルールと札構成の定義。サーバーと編集画面の両方から使うので、ほかのファイルに依存しない。
 export const SUITS = ['tide', 'lamp', 'reed', 'shell'];
-export const NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8];
+export const NUMBERS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 // 色のある効果札
 export const ACTIONS = ['calm', 'turnback', 'surge', 'pilot'];
 // 色を持たず、場の色に関係なく扱う札
@@ -18,6 +18,7 @@ export const SPECIAL_RANKS = [...ACTIONS, 'crosscurrent', ...WILDS];
 // 色数を指定できる札(数字札を除く)
 export const COLORED_RANKS = [...ACTIONS, 'crosscurrent'];
 const CHAINABLE_ACTIONS = ['calm', 'turnback', 'surge'];
+export const FIXED_PAIRS = [['tide', 'shell'], ['lamp', 'reed']];
 // 出すときに次の色を選ぶ札
 export const SUIT_CHOOSING_RANKS = [
   'compass', 'maelstrom', 'breakwater', 'tailwind', 'bore', 'tempest',
@@ -50,11 +51,11 @@ function deepFreeze(value) {
 const special = (copies, colors) => (colors === undefined
   ? { enabled: true, copies }
   : { enabled: true, colors, copies });
-const extra = (copies) => ({ enabled: false, copies });
+const off = (copies) => ({ enabled: false, copies });
 
 export const DEFAULT_RULESET = deepFreeze({
   scoring: {
-    target: 200,
+    target: 500,
     winMultiplier: 1,
     penaltyMultiplier: 0,
     chainBonus: 20,
@@ -91,48 +92,88 @@ export const DEFAULT_RULESET = deepFreeze({
   cards: {
     numbers: {
       colors: 4,
-      copies: Object.fromEntries(NUMBERS.map((n) => [n, 2])),
+      // 各色16枚(0 と 7〜9 は1枚、1〜6 は2枚)。omit の2枚を除いて、全部で62枚になる
+      copies: Object.fromEntries(NUMBERS.map((n) => [n, n >= 1 && n <= 6 ? 2 : 1])),
+      omit: [{ suit: 'reed', rank: 0 }, { suit: 'shell', rank: 0 }],
     },
-    calm: special(2, 4),
-    turnback: special(2, 4),
+    // 色のある札は計26枚、色のない札は計20枚
+    calm: special(1, 4),
+    turnback: special(1, 4),
     surge: special(2, 4),
     pilot: special(1, 4),
     // 枚数は色の組ごと
-    crosscurrent: special(1, 4),
-    compass: special(4),
-    maelstrom: special(4),
-    mirage: special(2),
-    breakwater: special(2),
-    tailwind: special(3),
+    // 4色のときは決まった2組だけにする。枚数は組ごと
+    crosscurrent: {
+      enabled: true, colors: 4, copies: 3, fixedPairs: true,
+    },
+    compass: special(3),
+    maelstrom: off(4),
+    mirage: off(2),
+    breakwater: off(2),
+    tailwind: special(2),
     bore: special(3),
     tempest: special(2),
     strand: special(2),
-    mooring: special(3),
+    mooring: special(2),
     rebound: special(2),
     phantom: special(2),
     spirit: special(2),
-    hightide: extra(2),
-    undertow: extra(2),
-    jettison: extra(2),
-    harpoon: extra(3),
-    blockade: extra(2),
-    keg: extra(2),
-    offload: extra(3),
-    reckoning: extra(3),
-    spyglass: extra(2),
-    harbortax: extra(2),
+    hightide: off(2),
+    undertow: off(2),
+    jettison: off(2),
+    harpoon: off(3),
+    blockade: off(2),
+    keg: off(2),
+    offload: off(3),
+    reckoning: off(3),
+    spyglass: off(2),
+    harbortax: off(2),
   },
 });
 
-const SIMPLE_RANKS = new Set(['calm', 'turnback', 'surge', 'compass', 'maelstrom']);
+const SIMPLE_VALUES = {
+  calm: 20, turnback: 20, surge: 20, compass: 50, maelstrom: 50,
+};
 
-// 数字札と基本の特殊札だけの構成
+// 数字札と、飛ばす・逆回し・2枚引かせる・色替え・4枚引かせるだけの基本的な構成
 export const SIMPLE_RULESET = deepFreeze((() => {
   const ruleset = structuredClone(DEFAULT_RULESET);
-  ruleset.scoring.target = 100;
-  for (const rank of SPECIAL_RANKS) ruleset.cards[rank].enabled = SIMPLE_RANKS.has(rank);
+  ruleset.scoring.target = 200;
+  ruleset.scoring.chainBonus = 0;
+  Object.assign(ruleset.scoring.values, SIMPLE_VALUES);
+  // 各色とも 0 は1枚、1〜9 は2枚。特殊札と合わせて108枚になる
+  ruleset.cards.numbers.copies = Object.fromEntries(NUMBERS.map((n) => [n, n === 0 ? 1 : 2]));
+  ruleset.cards.numbers.omit = [];
+  for (const rank of ['calm', 'turnback', 'surge']) ruleset.cards[rank].copies = 2;
+  ruleset.cards.compass.copies = 4;
+  for (const rank of SPECIAL_RANKS) ruleset.cards[rank].enabled = Object.hasOwn(SIMPLE_VALUES, rank);
   return ruleset;
 })());
+
+function allCardsOn(target) {
+  const ruleset = structuredClone(DEFAULT_RULESET);
+  ruleset.scoring.target = target;
+  for (const rank of SPECIAL_RANKS) ruleset.cards[rank].enabled = true;
+  return ruleset;
+}
+
+// すべての札を使う構成
+export const ROYALE_RULESET = deepFreeze(allCardsOn(1000));
+// 対局ごとに randomCardSelection で半分に絞る元の構成
+export const ARBITRARY_RULESET = deepFreeze(allCardsOn(500));
+
+// 特殊札の半分(奇数なら多いほう)を無作為に選び、残りをオフにする
+export function randomCardSelection(ruleset, randInt = (n) => Math.floor(Math.random() * n)) {
+  const ranks = [...SPECIAL_RANKS];
+  for (let i = ranks.length - 1; i > 0; i--) {
+    const j = randInt(i + 1);
+    [ranks[i], ranks[j]] = [ranks[j], ranks[i]];
+  }
+  const chosen = new Set(ranks.slice(0, Math.ceil(ranks.length / 2)));
+  const result = structuredClone(ruleset);
+  for (const rank of SPECIAL_RANKS) result.cards[rank].enabled = chosen.has(rank);
+  return result;
+}
 
 // 札が山札に1枚以上入るか
 export function isRankInDeck(ruleset, rank) {
@@ -145,8 +186,24 @@ export function suitsOfRank(ruleset, rank) {
   return SUITS.slice(0, ruleset.cards[rank].colors);
 }
 
+// 2色の札の組み合わせ。fixedPairs なら4色を2組に分け、それ以外は使う色のすべての組み合わせ
+export function pairsOfCrosscurrent(ruleset) {
+  const { fixedPairs } = ruleset.cards.crosscurrent;
+  const suits = suitsOfRank(ruleset, 'crosscurrent');
+  if (fixedPairs && suits.length === SUITS.length) return FIXED_PAIRS;
+  return suits.flatMap((a, i) => suits.slice(i + 1).map((b) => [a, b]));
+}
+
 export function buildDeck(ruleset = DEFAULT_RULESET) {
   const { cards: specs } = ruleset;
+  // 色ごとに同じ枚数では作れない構成のために、指定の数字札を除く
+  const omit = (specs.numbers.omit ?? []).map(({ suit, rank }) => `${suit}:${rank}`);
+  const isOmitted = (suit, rank) => {
+    const index = omit.indexOf(`${suit}:${rank}`);
+    if (index < 0) return false;
+    omit.splice(index, 1);
+    return true;
+  };
   const cards = [];
   const add = (card) => cards.push({ id: cards.length, ...card });
   const repeats = [
@@ -158,7 +215,7 @@ export function buildDeck(ruleset = DEFAULT_RULESET) {
     for (let copy = 0; copy < maxRepeats; copy++) {
       if (index < specs.numbers.colors) {
         for (const rank of NUMBERS) {
-          if (copy < specs.numbers.copies[rank]) add({ suit, rank });
+          if (copy < specs.numbers.copies[rank] && !isOmitted(suit, rank)) add({ suit, rank });
         }
       }
       for (const rank of CHAINABLE_ACTIONS) {
@@ -173,14 +230,11 @@ export function buildDeck(ruleset = DEFAULT_RULESET) {
   });
   // 潮目は2色の組み合わせごとに置く
   if (isRankInDeck(ruleset, 'crosscurrent')) {
-    const pairSuits = suitsOfRank(ruleset, 'crosscurrent');
-    pairSuits.forEach((a, i) => {
-      for (const b of pairSuits.slice(i + 1)) {
-        for (let copy = 0; copy < specs.crosscurrent.copies; copy++) {
-          add({ suit: null, suits: [a, b], rank: 'crosscurrent' });
-        }
+    for (const suits of pairsOfCrosscurrent(ruleset)) {
+      for (let copy = 0; copy < specs.crosscurrent.copies; copy++) {
+        add({ suit: null, suits, rank: 'crosscurrent' });
       }
-    });
+    }
   }
   for (const rank of WILDS) {
     if (isRankInDeck(ruleset, rank)) {
@@ -202,6 +256,7 @@ export function deckSuits(ruleset) {
 
 const EXTRA_CARD_DEFAULTS = Object.fromEntries(EXTRA_RANKS.map((rank) => [rank, DEFAULT_RULESET.cards[rank]]));
 const EXTRA_VALUE_DEFAULTS = Object.fromEntries(EXTRA_RANKS.map((rank) => [rank, DEFAULT_RULESET.scoring.values[rank]]));
+const MAX_OMITTED = 40;
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const inRange = (value, { min, max }) => Number.isInteger(value) && value >= min && value <= max;
 const isMultiplier = (value, { min, max }) => typeof value === 'number'
@@ -217,7 +272,12 @@ export function validateRuleset(raw) {
     return incomplete;
   }
   // 追加の札がない保存データは、それらをオフにしたものとして読む
-  const cards = { ...EXTRA_CARD_DEFAULTS, ...raw.cards };
+  // 数字が1〜8だったころの保存データは、0 と 9 を0枚として読む
+  const cards = {
+    ...EXTRA_CARD_DEFAULTS,
+    ...raw.cards,
+    numbers: { ...raw.cards.numbers, copies: { 0: 0, 9: 0, ...raw.cards.numbers.copies } },
+  };
   const scoring = { ...raw.scoring, values: { ...EXTRA_VALUE_DEFAULTS, ...raw.scoring.values } };
   if (SPECIAL_RANKS.some((rank) => !isObject(cards[rank]))) return incomplete;
 
@@ -240,6 +300,11 @@ export function validateRuleset(raw) {
   }
   for (const n of NUMBERS) {
     if (!inRange(cards.numbers.copies[n], LIMITS.copies)) errors.push({ message: `Number ${n}: ${copiesMessage}` });
+  }
+  const { omit } = cards.numbers;
+  if (omit !== undefined && !(Array.isArray(omit) && omit.length <= MAX_OMITTED
+    && omit.every((item) => isObject(item) && SUITS.includes(item.suit) && NUMBERS.includes(item.rank)))) {
+    errors.push({ message: 'The list of left-out number cards is not valid.' });
   }
   for (const rank of SPECIAL_RANKS) {
     const spec = cards[rank];
@@ -268,15 +333,21 @@ export function validateRuleset(raw) {
       numbers: {
         colors: cards.numbers.colors,
         copies: Object.fromEntries(NUMBERS.map((n) => [n, cards.numbers.copies[n]])),
+        omit: (cards.numbers.omit ?? []).map(({ suit, rank }) => ({ suit, rank })),
       },
       ...Object.fromEntries(SPECIAL_RANKS.map((rank) => {
         const { enabled, colors, copies } = cards[rank];
+        if (rank === 'crosscurrent') {
+          return [rank, {
+            enabled, colors, copies, fixedPairs: cards[rank].fixedPairs === true,
+          }];
+        }
         return [rank, COLORED_RANKS.includes(rank) ? { enabled, colors, copies } : { enabled, copies }];
       })),
     },
   };
 
-  if (NUMBERS.every((n) => ruleset.cards.numbers.copies[n] === 0)) {
+  if (!buildDeck(ruleset).some((card) => typeof card.rank === 'number')) {
     errors.push({ message: 'The deck needs at least one number card.' });
   }
   const deckSize = buildDeck(ruleset).length;

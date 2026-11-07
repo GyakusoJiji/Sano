@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  DEFAULT_LOOK, DEFAULT_NAMES, LOOKS, NAME_SETS, RANK_FUNCTIONS,
+  DEFAULT_LOOK, DEFAULT_NAMES, LOOKS, NAME_SETS, RANK_FUNCTIONS, RANK_GROUPS,
 } from '../public/themes.js';
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
@@ -42,6 +42,13 @@ test('編集画面の機能名は全ての特殊札にあり、重ならない',
   for (const [rank, label] of [['calm', 'Skip'], ['maelstrom', 'Draw 4'], ['surge', 'Draw 2']]) {
     assert.equal(RANK_FUNCTIONS[rank], label);
   }
+});
+
+test('編集画面の並び順は、すべての特殊札を働きごとに1回ずつ含む', () => {
+  assert.deepEqual(sorted(RANK_GROUPS.flatMap((group) => group.ranks)), sorted(RANKS));
+  // 追加の札を別枠にせず、近い働きの札と同じ区分に入れる
+  const attacks = RANK_GROUPS.find((group) => group.ranks.includes('maelstrom')).ranks;
+  assert.ok(attacks.includes('harpoon') && attacks.includes('keg'));
 });
 
 test('札の説明と画面が参照する名前は、どのセットにも存在する', () => {

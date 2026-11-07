@@ -38,10 +38,12 @@ const ATTACK_ONLY = new Set(['mooring', 'rebound']);
 const KEEPS_SUIT = new Set([...ATTACK_ONLY, 'offload']);
 const SUITED_RANKS = new Set(ACTIONS);
 const CHAINABLE_ACTIONS = new Set(['calm', 'turnback', 'surge']);
-// 幻灯が化けられる札(数字札と、自分自身・船霊を除くすべて)
+// 付き添いにできない札(防御札と、水先そのもの)
+const NOT_ESCORT = new Set([...DEFENSES, 'pilot']);
+// 幻灯が化けられる札(数字札と自分自身を除くすべて)
 export const PHANTOM_RANKS = [
   'calm', 'turnback', 'surge', 'pilot', 'crosscurrent', 'compass', 'maelstrom', 'mirage',
-  'breakwater', 'tailwind', 'bore', 'tempest', 'strand', 'mooring', 'rebound', ...EXTRA_RANKS,
+  'breakwater', 'tailwind', 'bore', 'tempest', 'strand', 'mooring', 'rebound', 'spirit', ...EXTRA_RANKS,
 ];
 
 export class RuleError extends Error {
@@ -188,11 +190,30 @@ export function isPlayable(state, card) {
   }
   if (ATTACK_ONLY.has(rank)) return false;
   if (isWild(rank)) return true;
+  // 水先は付き添いと一緒にしか出せない(引いた直後は1枚しか出せないので出せない)
+  if (rank === 'pilot' && (state.drawnCardId !== null || !hasEscort(state.hands[state.current], card))) return false;
   if (rank === 'crosscurrent') {
     // 幻灯が化けた潮目は色の組を持たないので、どの場にも出せる
     return !card.suits || card.suits.includes(state.activeSuit) || state.activeRank === rank;
   }
   return matches(state, card);
+}
+
+// 水先の付き添いにできる札が手札にあるか。船霊は、出しきって上がれるときだけ付き添いにできる
+function hasEscort(hand, card) {
+  const others = hand.filter((c) => c.id !== card.id && c.rank !== 'pilot');
+  if (others.length === 1 && others[0].rank === 'spirit') return true;
+  return others.some((c) => !NOT_ESCORT.has(c.rank) && c.rank !== 'spirit');
+}
+
+// 付き添いの幻灯が化けられる札の一覧
+export function escortPhantomOptions(state) {
+  const handSize = state.hands[state.current].length;
+  return PHANTOM_RANKS.flatMap((rank) => {
+    if (!isRankInDeck(state.ruleset, rank) || NOT_ESCORT.has(rank)) return [];
+    if (rank === 'spirit' && handSize !== 2) return [];
+    return [{ rank, suits: SUITED_RANKS.has(rank) ? suitsOfRank(state.ruleset, rank) : null }];
+  });
 }
 
 // 幻灯が今の場で化けられる札の一覧。色のある札は、出せる色も返す。
@@ -367,6 +388,24 @@ function assertTurn(state, seat) {
   if (state.current !== seat) throw new RuleError('not_your_turn', "It's not your turn yet.");
 }
 
+// 付き添いとして働く札を決める。幻灯は options.escortAs で指定された札になる
+function resolveEscort(state, escort, options) {
+  if (escort.rank !== 'phantom') return escort;
+  const as = options.escortAs;
+  if (as === null || typeof as !== 'object' || !PHANTOM_RANKS.includes(as.rank)
+    || NOT_ESCORT.has(as.rank) || !isRankInDeck(state.ruleset, as.rank)) {
+    throw new RuleError('need_phantom_rank', 'Choose which card it becomes.');
+  }
+  const virtual = { id: escort.id, rank: as.rank, suit: null };
+  if (SUITED_RANKS.has(as.rank)) {
+    if (!suitsOfRank(state.ruleset, as.rank).includes(as.suit)) {
+      throw new RuleError('need_suit', 'Choose a color for the card it becomes.');
+    }
+    virtual.suit = as.suit;
+  }
+  return virtual;
+}
+
 // 渡す札を手札から取り出す。出す札は渡せず、手札が足りなければ持っている分だけ渡す
 function resolveGifts(hand, cards, give) {
   const count = Math.min(OFFLOAD_COUNT, hand.length - cards.length);
@@ -421,24 +460,26 @@ function resolvePlayed(state, first, options) {
 }
 
 // 色を選ぶ必要があれば、選べる色の一覧を返す
-function suitChoicesFor(state, first, played, effect) {
+function suitChoicesFor(state, card, acting, effect) {
   if (effect === 'crosscurrent') {
-    if (played.rank === 'mirage') return null; // 蜃気楼で写した潮目は色を変えない
-    return first.suits ?? state.suits;
+    if (acting.rank === 'mirage') return null; // 蜃気楼で写した潮目は色を変えない
+    return card.suits ?? state.suits;
   }
   return SUIT_CHOOSING.has(effect) ? state.suits : null;
 }
 
 function validateCompanions(cards, effect) {
   const [first, ...others] = cards;
-  if (others.length === 0) return;
   if (effect === 'pilot') {
-    if (others.length > 1) throw new RuleError('bad_escort', 'This card can bring only one card.');
-    if (!isChainable(others[0].rank)) {
-      throw new RuleError('bad_escort', "This card can't bring that card.");
+    if (others.length === 0) throw new RuleError('bad_escort', 'This card must bring another card.');
+    const escort = others[others.length - 1];
+    if (NOT_ESCORT.has(escort.rank)) throw new RuleError('bad_escort', "This card can't bring that card.");
+    if (others.slice(0, -1).some((c) => c.rank !== 'pilot')) {
+      throw new RuleError('bad_escort', 'Only one card can come along.');
     }
     return;
   }
+  if (others.length === 0) return;
   if (!isChainable(first.rank)) throw new RuleError('bad_chain', "This card can't be chained.");
   if (others.some((c) => c.rank !== first.rank)) {
     throw new RuleError('bad_chain', 'Only matching numbers or matching cards can be chained.');
@@ -474,11 +515,17 @@ export function playCards(state, seat, cardIds, options = {}) {
   if (!isPlayable(state, first)) throw new RuleError('not_playable', "That card can't be played right now.");
 
   const played = resolvePlayed(state, first, options);
-  const effect = played.rank === 'mirage' ? state.activeRank : played.rank;
-  validateCompanions(cards, effect);
-  const escort = effect === 'pilot' ? (cards[1] ?? null) : null;
+  const lead = played.rank === 'mirage' ? state.activeRank : played.rank;
+  validateCompanions(cards, lead);
+  // 水先で出すときは、最後の札(付き添い)が実際に働く札になる
+  const escort = lead === 'pilot' ? cards[cards.length - 1] : null;
+  const acting = escort ? resolveEscort(state, escort, options) : played;
+  if (escort && acting.rank === 'spirit' && cards.length !== hand.length) {
+    throw new RuleError('bad_escort', 'This card can come along only if it empties your hand.');
+  }
+  const effect = acting.rank === 'mirage' ? state.activeRank : acting.rank;
 
-  const suitChoices = suitChoicesFor(state, first, played, effect);
+  const suitChoices = suitChoicesFor(state, escort ?? first, acting, effect);
   if (suitChoices && !suitChoices.includes(options.suit)) {
     throw new RuleError('need_suit', 'Choose the next color.');
   }
@@ -499,32 +546,32 @@ export function playCards(state, seat, cardIds, options = {}) {
     cards: cards.map((c) => ({ ...c })),
     effect,
     as: first.rank === 'phantom' ? played.rank : null,
+    escortAs: escort?.rank === 'phantom' ? acting.rank : null,
     suit: suitChoices ? options.suit : null,
     target: TARGETING.has(effect) ? targetSeat : null,
   }];
 
   if (effect === 'strand') {
-    // 座礁は相手の前に置くので、場の札にはならない
-    state.traps[targetSeat].push(first);
+    // 座礁は相手の前に置くので、場の札にはならない(一緒に出した水先も場を変えない)
+    state.traps[targetSeat].push(cards[cards.length - 1]);
+    buryInDiscard(state, cards.slice(0, -1));
   } else {
     state.discard.push(...cards);
   }
 
-  if (first.rank === 'spirit') {
-    // 船霊は最後の1枚として出せば、攻撃中でもその場で上がれる
+  if (acting.rank === 'spirit') {
+    // 船霊(化けた幻灯を含む)は最後の1枚として出せば、攻撃中でもその場で上がれる
     finishRound(state, seat, 0, events);
     return events;
   }
 
   const last = cards[cards.length - 1];
-  const finalEffect = escort ? escort.rank : effect;
   if (effect !== 'strand') {
     if (suitChoices) state.activeSuit = options.suit;
-    else if (escort) state.activeSuit = escort.suit;
-    else if (played.rank !== 'mirage' && !KEEPS_SUIT.has(effect)) {
-      state.activeSuit = first.rank === 'phantom' ? played.suit : last.suit;
+    else if (acting.rank !== 'mirage' && !KEEPS_SUIT.has(effect)) {
+      state.activeSuit = last.rank === 'phantom' ? acting.suit : last.suit;
     }
-    state.activeRank = finalEffect;
+    state.activeRank = effect;
   }
 
   const count = escort ? 1 : cards.length;
@@ -535,12 +582,12 @@ export function playCards(state, seat, cardIds, options = {}) {
     step += 1;
   };
 
-  if (hand.length === 0 && NO_EFFECT_ON_FINISH.has(finalEffect)) {
+  if (hand.length === 0 && NO_EFFECT_ON_FINISH.has(effect)) {
     finishRound(state, seat, 0, events);
     return events;
   }
 
-  switch (finalEffect) {
+  switch (effect) {
     case 'calm':
       for (let i = 0; i < count; i++) addStep(events);
       break;
@@ -558,7 +605,7 @@ export function playCards(state, seat, cardIds, options = {}) {
       break;
     case 'surge':
     case 'maelstrom':
-      state.pendingDraw += STACKING_ATTACKS[finalEffect] * count;
+      state.pendingDraw += STACKING_ATTACKS[effect] * count;
       state.pendingStackable = true;
       state.attacker = seat;
       events.push({ type: 'attack', amount: state.pendingDraw });
@@ -725,7 +772,7 @@ export function playCards(state, seat, cardIds, options = {}) {
     state.turnCount += 1;
     return events;
   }
-  if (finalEffect === 'tailwind') {
+  if (effect === 'tailwind') {
     state.drawnCardId = null;
     state.bonusPlay = true;
     state.turnCount += 1;
@@ -763,8 +810,8 @@ export function drawForTurn(state, seat) {
   }
   const [card] = drawCards(state, seat, 1, events);
   events.push({ type: 'draw', seat, count: card ? 1 : 0, forced: false });
-  if (card && isPlayable(state, card)) state.drawnCardId = card.id;
-  else endTurn(state, 1, events);
+  state.drawnCardId = card ? card.id : null;
+  if (!card || !isPlayable(state, card)) endTurn(state, 1, events);
   return events;
 }
 
@@ -812,6 +859,7 @@ export function viewFor(state, seat) {
     hand: state.hands[seat].map((c) => ({ ...c })),
     legal: legalCardIds(state, seat),
     phantomOptions: hasPhantom ? phantomOptions(state) : [],
+    escortPhantomOptions: hasPhantom ? escortPhantomOptions(state) : [],
     drawnCardId: myTurn ? state.drawnCardId : null,
     bonusPlay: bonus,
     canDraw: myTurn && !drawing && !bonus,

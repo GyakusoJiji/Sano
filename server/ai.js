@@ -10,6 +10,9 @@ const TARGETING = new Set(TARGETING_RANKS);
 const FLOW_CHOOSING = new Set(['crosscurrent', 'tempest']);
 const ATTACKS = new Set(['surge', 'maelstrom', 'bore', 'tempest']);
 const NORMAL_NOISE = 50;
+const NEAR_OUT = 2;
+const NEAR_OUT_BONUS = 25;
+const HINDERING = new Set([...ATTACKS, 'calm', 'turnback', 'crosscurrent', 'strand']);
 const BASE_SCORES = {
   compass: -5, maelstrom: -2, mirage: -3, tailwind: 4, bore: 2, tempest: 6,
   strand: 8, mooring: 0, rebound: 0, crosscurrent: 9, pilot: 8, phantom: 20,
@@ -32,9 +35,15 @@ function bestSuit(cards, randInt, allowed, avoid = []) {
   return picks[randInt(picks.length)];
 }
 
-// 実際にどの札の効果が出るか。幻灯は化けた札、蜃気楼は場の札になる。
+const NOT_ESCORT = new Set(['pilot', 'mooring', 'breakwater', 'rebound']);
+
+const leadRank = (option) => (option.as ? option.as.rank : option.cards[0].rank);
+
+// 実際にどの札の効果が出るか。水先は付き添いの札、幻灯は化けた札、蜃気楼は場の札になる。
 function playedRank(option) {
-  return option.as ? option.as.rank : option.cards[0].rank;
+  const lead = leadRank(option);
+  if (lead !== 'pilot') return lead;
+  return option.escortAs?.rank ?? option.cards[option.cards.length - 1].rank;
 }
 
 function resultingEffect(view, option) {
@@ -46,10 +55,34 @@ function resultingEffect(view, option) {
 function enumerateOptions(view) {
   const options = [];
   const legal = view.hand.filter((c) => view.legal.includes(c.id));
+  // 水先には付き添いが必要。ほかの水先を重ねる出し方も候補に入れる
+  const addEscorted = (first, as) => {
+    const pilots = view.hand.filter((c) => c.rank === 'pilot' && c.id !== first.id);
+    for (const escort of view.hand) {
+      if (escort.id === first.id || NOT_ESCORT.has(escort.rank)) continue;
+      for (const cards of pilots.length ? [[first, escort], [first, ...pilots, escort]] : [[first, escort]]) {
+        const empties = cards.length === view.hand.length;
+        if (escort.rank === 'spirit' && !empties) continue;
+        if (escort.rank !== 'phantom') {
+          options.push({ cards, as });
+          continue;
+        }
+        for (const choice of view.escortPhantomOptions) {
+          if (choice.rank !== 'spirit' || empties) {
+            options.push({
+              cards, as, escortAs: choice.suits ? { rank: choice.rank, suit: choice.suits[0] } : { rank: choice.rank },
+            });
+          }
+        }
+      }
+    }
+  };
   for (const first of legal) {
     if (first.rank === 'phantom') {
       for (const choice of view.phantomOptions) {
-        if (choice.suits) {
+        if (choice.rank === 'pilot') {
+          for (const suit of choice.suits) addEscorted(first, { rank: 'pilot', suit });
+        } else if (choice.suits) {
           for (const suit of choice.suits) options.push({ cards: [first], as: { rank: choice.rank, suit } });
         } else {
           options.push({ cards: [first], as: { rank: choice.rank } });
@@ -57,16 +90,13 @@ function enumerateOptions(view) {
       }
       continue;
     }
+    if (first.rank === 'pilot') {
+      addEscorted(first);
+      continue;
+    }
     options.push({ cards: [first] });
     if (view.drawnCardId !== null) continue;
 
-    if (resultingEffect(view, { cards: [first] }) === 'pilot') {
-      // 水先は1枚連れて出せる
-      for (const escort of view.hand) {
-        if (escort.id !== first.id && isChainable(escort.rank)) options.push({ cards: [first, escort] });
-      }
-      continue;
-    }
     if (!isChainable(first.rank)) continue;
     const others = view.hand.filter((c) => c.rank === first.rank && c.id !== first.id);
     if (others.length === 0) continue;
@@ -85,8 +115,10 @@ function seatAfter(view, steps = 1) {
 
 function nextSuitAfter(view, option, rest, effect) {
   if (SUIT_CHOOSING.has(effect)) return bestSuit(rest, () => 0, view.suits);
-  if (effect === 'crosscurrent' && option.cards[0].suits) return bestSuit(rest, () => 0, option.cards[0].suits);
-  if (option.as?.suit) return option.as.suit;
+  const lastCard = option.cards[option.cards.length - 1];
+  if (effect === 'crosscurrent' && lastCard.suits) return bestSuit(rest, () => 0, lastCard.suits);
+  if (option.escortAs?.suit) return option.escortAs.suit;
+  if (option.as?.suit && leadRank(option) !== 'pilot') return option.as.suit;
   return option.cards[option.cards.length - 1].suit ?? view.activeSuit;
 }
 
@@ -130,8 +162,11 @@ function scoreOption(view, option) {
   else if (first.rank in BASE_SCORES) score += BASE_SCORES[first.rank];
   else score += 10;
   score += extraCardScore(view, effect, rest);
+  // 次の人が上がりそうなら、引かせる札と飛ばす札を優先する
+  if (view.players[seatAfter(view)].handCount <= NEAR_OUT && HINDERING.has(effect)) score += NEAR_OUT_BONUS;
   // 水先と一緒に出す札も手放せる
-  if (cards.length === 2 && isNumber(cards[1].rank) && !isNumber(first.rank)) score += cards[1].rank;
+  const lastPlayed = cards[cards.length - 1];
+  if (cards.length >= 2 && isNumber(lastPlayed.rank) && !isNumber(first.rank)) score += lastPlayed.rank;
 
   const nextSuit = nextSuitAfter(view, option, rest, effect);
   const followUps = rest.filter((c) => c.suit === nextSuit || c.rank === effect || isWild(c.rank)).length;
@@ -175,11 +210,12 @@ function chooseFlow(view, difficulty, randInt) {
 function buildMove(view, option, difficulty, randInt) {
   const move = { type: 'play', cardIds: option.cards.map((c) => c.id) };
   if (option.as) move.as = option.as;
+  if (option.escortAs) move.escortAs = option.escortAs;
   const effect = resultingEffect(view, option);
   const playedIds = new Set(move.cardIds);
   const rest = view.hand.filter((c) => !playedIds.has(c.id));
 
-  const pair = option.cards[0].suits;
+  const pair = option.cards[option.cards.length - 1].suits;
   const choosesSuit = SUIT_CHOOSING.has(effect) || (effect === 'crosscurrent' && playedRank(option) !== 'mirage');
   if (choosesSuit) {
     const allowed = effect === 'crosscurrent' && pair ? pair : view.suits;
@@ -196,12 +232,16 @@ function buildMove(view, option, difficulty, randInt) {
 export function chooseMove(view, difficulty = 'normal', randInt = cryptoRandomInt) {
   if (view.legal.length === 0) return view.canPass ? { type: 'pass' } : { type: 'draw' };
   const options = enumerateOptions(view);
+  // 出せる札が水先だけで、付き添いの形を作れないときは引く
+  if (options.length === 0) return view.canPass ? { type: 'pass' } : { type: 'draw' };
 
   let chosen;
   if (difficulty === 'easy') {
-    // 手の中から無作為に1枚だけ出す
-    const singles = options.filter((o) => o.cards.length === 1);
-    chosen = singles[randInt(singles.length)];
+    // 手の中から無作為に1枚だけ出す(水先は付き添いと2枚で出す)
+    const singles = options.filter((o) => o.cards.length === 1 || (leadRank(o) === 'pilot' && o.cards.length === 2));
+    // 水先を重ねないと上がれない場面では、その出し方も選ぶ
+    const pool = singles.length > 0 ? singles : options;
+    chosen = pool[randInt(pool.length)];
   } else {
     let bestScore = -Infinity;
     for (const option of options) {

@@ -766,8 +766,6 @@ dialog .notice-quiet { color: var(--sumi-soft); }
 .options .escorts .card { min-height: 0; border-color: var(--washi-edge); background: #fbf7ea; }
 .options .escorts .card[aria-pressed="true"] { outline: 3px solid var(--sumi); outline-offset: 1px; }
 .options .escorts .card.wild { border-color: #000; background: var(--sumi); }
-.options .escorts .none { min-height: 66px; padding: 4px 10px; }
-.options .escorts .none[aria-pressed="true"] { background: var(--sumi); color: var(--washi); }
 .options .check { display: flex; align-items: center; gap: 8px; min-height: 40px; }
 .options .check input { width: 20px; height: 20px; accent-color: var(--sumi); }
 .options > .text-btn { display: block; margin: 6px auto 0; }
@@ -801,7 +799,7 @@ dialog .notice-quiet { color: var(--sumi-soft); }
 .editor-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
 .number-block { padding: 8px 0 12px; border-bottom: 1px solid var(--washi-edge); }
 .number-head { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 8px; align-items: end; margin-bottom: 6px; }
-.number-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.number-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .rank-rows { display: grid; gap: 4px; margin-top: 8px; }
 .rank-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 54px 54px 62px; gap: 6px; align-items: center; }
 /* 狭い画面では、機能とカード名を上の段に、枚数・色数・点数を下の段に並べる */
@@ -814,6 +812,7 @@ dialog .notice-quiet { color: var(--sumi-soft); }
 .rank-row.is-off .rank-toggle span { color: var(--sumi-soft); text-decoration: line-through; }
 .rank-head { font-size: 13px; color: var(--sumi-soft); }
 .rank-group { margin: 12px 0 0; font: 700 15px/1.4 var(--gothic); }
+.rank-option { margin-bottom: 6px; }
 .rank-help { margin: 0 0 6px; font-size: 13px; line-height: 1.45; color: var(--sumi-soft); }
 .rank-toggle { display: flex; align-items: center; gap: 6px; min-height: 40px; min-width: 0; overflow-wrap: anywhere; line-height: 1.2; }
 .rank-toggle input { flex: none; width: 20px; height: 20px; accent-color: var(--sumi); }

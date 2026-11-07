@@ -134,3 +134,14 @@ export const DEFAULT_NAMES = 'harbor';
 
 // テーマ編集画面で札の働きを示す見出し。カード名をどう変えても、この表示は変わらない
 export const RANK_FUNCTIONS = NAME_SETS.plain.ranks;
+
+// テーマ編集画面に並べる順。働きの近い札をまとめる
+export const RANK_GROUPS = [
+  { label: 'Turn order', ranks: ['calm', 'turnback', 'tailwind', 'strand', 'blockade'] },
+  { label: 'Color', ranks: ['pilot', 'crosscurrent', 'compass', 'jettison'] },
+  { label: 'Draw attacks', ranks: ['surge', 'bore', 'maelstrom', 'tempest', 'harpoon', 'keg'] },
+  { label: 'Defense', ranks: ['mooring', 'breakwater', 'rebound'] },
+  { label: 'Copy and finish', ranks: ['mirage', 'phantom', 'spirit'] },
+  { label: 'Hands', ranks: ['undertow', 'offload', 'spyglass', 'reckoning'] },
+  { label: 'Score', ranks: ['hightide', 'harbortax'] },
+];
