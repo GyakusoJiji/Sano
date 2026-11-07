@@ -1,7 +1,7 @@
 // 部屋の管理。席・タイマー・CPUの手番進行を受け持ち、ルール判定は engine.js に任せる。
 import { randomHex, randomInt } from './random.js';
 import {
-  createGame, drawForTurn, nextRound, passTurn, playCards, SUITS, viewFor, RuleError,
+  createGame, drawForTurn, freshExtraEffects, nextRound, passTurn, playCards, SUITS, viewFor, RuleError,
 } from './engine.js';
 import { chooseMove, DIFFICULTIES } from './ai.js';
 import { DEFAULT_RULESET, isDefaultRuleset, validateRuleset } from './ruleset.js';
@@ -464,6 +464,7 @@ export class RoomManager {
       graceTimer: null,
     }));
     room.game = game ? {
+      ...freshExtraEffects(seats.length),
       ...game,
       ruleset: game.ruleset ?? DEFAULT_RULESET,
       suits: game.suits ?? SUITS,

@@ -1,11 +1,12 @@
 // CPUの思考。viewFor() が返す「そのプレイヤーに見える情報」だけで判断するので、他人の手札は覗けない。
 import { randomInt as cryptoRandomInt } from './random.js';
 import { SUITS, isChainable, isNumber, isWild } from './engine.js';
+import { SUIT_CHOOSING_RANKS, TARGETING_RANKS } from './ruleset.js';
 
 export const DIFFICULTIES = ['easy', 'normal', 'hard'];
 
-const SUIT_CHOOSING = new Set(['compass', 'maelstrom', 'breakwater', 'tailwind', 'bore', 'tempest']);
-const TARGETING = new Set(['tempest', 'strand']);
+const SUIT_CHOOSING = new Set(SUIT_CHOOSING_RANKS);
+const TARGETING = new Set(TARGETING_RANKS);
 const FLOW_CHOOSING = new Set(['crosscurrent', 'tempest']);
 const ATTACKS = new Set(['surge', 'maelstrom', 'bore', 'tempest']);
 const NORMAL_NOISE = 50;
@@ -20,11 +21,15 @@ function suitCounts(cards) {
   return counts;
 }
 
-function bestSuit(cards, randInt, allowed) {
+// 手札に多い色を選ぶ。同数なら、見えている相手の手札に少ない色を優先する
+function bestSuit(cards, randInt, allowed, avoid = []) {
   const counts = suitCounts(cards);
   const max = Math.max(...allowed.map((s) => counts[s]));
   const best = allowed.filter((s) => counts[s] === max);
-  return best[randInt(best.length)];
+  const theirs = suitCounts(avoid);
+  const fewest = Math.min(...best.map((s) => theirs[s]));
+  const picks = best.filter((s) => theirs[s] === fewest);
+  return picks[randInt(picks.length)];
 }
 
 // 実際にどの札の効果が出るか。幻灯は化けた札、蜃気楼は場の札になる。
@@ -85,6 +90,31 @@ function nextSuitAfter(view, option, rest, effect) {
   return option.cards[option.cards.length - 1].suit ?? view.activeSuit;
 }
 
+// 追加の札は、効果が今の状況で活きるかどうかで評価を変える
+function extraCardScore(view, effect, rest) {
+  const others = view.players.filter((_, seat) => seat !== view.you);
+  const fewest = Math.min(...others.map((p) => p.handCount));
+  switch (effect) {
+    case 'hightide':
+      if (rest.length <= 2) return 16;
+      return rest.length >= 6 ? -14 : -4;
+    case 'undertow': return (rest.length - fewest) * 7 - 2;
+    case 'jettison': {
+      const counts = suitCounts(rest);
+      return Math.max(...view.suits.map((s) => counts[s])) * 9 - 8;
+    }
+    case 'harpoon': return fewest <= 2 ? 24 : 6;
+    case 'blockade': return fewest <= 2 ? 16 : 4;
+    case 'keg': return 6;
+    case 'offload': return rest.length <= 2 ? 200 : 16; // 全部渡せばそのまま上がれる
+    case 'reckoning': return 2;
+    case 'spyglass': return fewest <= 2 ? 6 : 1;
+    case 'harbortax':
+      return view.players[view.you].score < Math.max(...others.map((p) => p.score)) ? 14 : -20;
+    default: return 0;
+  }
+}
+
 // 手放す枚数と得点、次に出せそうな札の数で手を評価する
 function scoreOption(view, option) {
   const { cards } = option;
@@ -99,6 +129,7 @@ function scoreOption(view, option) {
   else if (first.rank === 'breakwater') score += -6;
   else if (first.rank in BASE_SCORES) score += BASE_SCORES[first.rank];
   else score += 10;
+  score += extraCardScore(view, effect, rest);
   // 水先と一緒に出す札も手放せる
   if (cards.length === 2 && isNumber(cards[1].rank) && !isNumber(first.rank)) score += cards[1].rank;
 
@@ -124,6 +155,15 @@ function chooseTarget(view, difficulty, randInt) {
   return others[0].seat;
 }
 
+// 札を渡すときは大きい数字から手放し、特殊札は手元に残す
+function chooseGifts(rest) {
+  const weight = (c) => {
+    if (isNumber(c.rank)) return c.rank + 1;
+    return c.rank === 'spirit' ? -1 : 0;
+  };
+  return [...rest].sort((a, b) => weight(b) - weight(a)).slice(0, 2).map((c) => c.id);
+}
+
 function chooseFlow(view, difficulty, randInt) {
   if (difficulty === 'easy') return { skip: randInt(2) === 1, reverse: randInt(2) === 1 };
   const next = view.players[seatAfter(view)];
@@ -143,10 +183,13 @@ function buildMove(view, option, difficulty, randInt) {
   const choosesSuit = SUIT_CHOOSING.has(effect) || (effect === 'crosscurrent' && playedRank(option) !== 'mirage');
   if (choosesSuit) {
     const allowed = effect === 'crosscurrent' && pair ? pair : view.suits;
-    move.suit = difficulty === 'easy' ? allowed[randInt(allowed.length)] : bestSuit(rest, randInt, allowed);
+    // 「強い」は、次の人の手札が公開されていれば、その人に合わない色を選ぶ
+    const seen = difficulty === 'hard' ? view.players[seatAfter(view)].revealedHand ?? [] : [];
+    move.suit = difficulty === 'easy' ? allowed[randInt(allowed.length)] : bestSuit(rest, randInt, allowed, seen);
   }
   if (TARGETING.has(effect)) move.target = chooseTarget(view, difficulty, randInt);
   if (FLOW_CHOOSING.has(effect)) Object.assign(move, chooseFlow(view, difficulty, randInt));
+  if (effect === 'offload') move.give = chooseGifts(rest);
   return move;
 }
 

@@ -4,7 +4,7 @@ import {
   DEFAULT_LOOK, DEFAULT_NAMES, LOOKS, NAME_SETS,
 } from './themes.js';
 import {
-  buildDeck, isDefaultRuleset, isRankInDeck,
+  buildDeck, EXTRA_RANKS, isDefaultRuleset, isRankInDeck, SUIT_CHOOSING_RANKS, TARGETING_RANKS,
 } from './ruleset.js';
 import {
   applyCardColors, createThemeStore, DEFAULT_DESIGN, resolveNames, validateDesign,
@@ -29,10 +29,20 @@ const RANKS = {
   mirage: { help: "Copies the card on the table, including its effect. It can't answer a {bore}, a {tempest}, or a {rebound}." },
   phantom: { help: "Becomes any card except a number card or {spirit}, following that card's rules. Its points always count if it's left in your hand." },
   spirit: { help: 'Play it as your last card to go out at once, even under attack. If someone else goes out while you hold it, only your number cards and {phantom} cards count against you.' },
+  hightide: { help: 'Choose the next color. All points won and lost this round are doubled. Each one played doubles them again, up to 8 times.' },
+  undertow: { help: 'Choose the next color and an opponent, then swap your whole hand with theirs.' },
+  jettison: { help: 'Choose a color. Every card of that color in your hand goes to the discard pile, and that color comes next.' },
+  harpoon: { help: 'Choose the next color. The opponent with the fewest cards draws 3. If several are tied, each of them draws 3. It can be answered with {mooring}, {breakwater}, or {rebound}.' },
+  blockade: { help: 'Choose the next color. Until your next turn, everyone else can play only number cards, except when answering a draw attack.' },
+  keg: { help: "Choose the next color and start a countdown of 3. It drops by 1 as each turn ends. At 0, whoever's turn it is faces a draw attack of 5. Playing another during the countdown adds 3 to the draw." },
+  offload: { help: 'Give an opponent any 2 cards from your hand. The color stays the same. If that empties your hand, you go out.' },
+  reckoning: { help: 'Name the next color and flip the top card of the deck. If it matches, everyone else draws 2. If not, you take that card and draw 1 more.' },
+  spyglass: { help: "Choose the next color and an opponent. Everyone can see that opponent's hand until the end of their next turn." },
+  harbortax: { help: "Choose the next color. Take 20 points from the highest scorer. Nothing happens if you're already at the top or tied for it." },
 };
-const WILD_RANKS = ['compass', 'tailwind', 'maelstrom', 'bore', 'tempest', 'strand', 'mooring', 'breakwater', 'rebound', 'mirage', 'phantom', 'spirit'];
+const WILD_RANKS = ['compass', 'tailwind', 'maelstrom', 'bore', 'tempest', 'strand', 'mooring', 'breakwater', 'rebound', 'mirage', 'phantom', 'spirit', ...EXTRA_RANKS];
 const CHAIN_RANKS = ['calm', 'turnback', 'surge'];
-const SUIT_CHOOSING = ['compass', 'tailwind', 'maelstrom', 'bore', 'tempest', 'breakwater'];
+const OFFLOAD_COUNT = 2;
 const SUITED_RANKS = ['calm', 'turnback', 'surge', 'pilot'];
 const isChainable = (rank) => typeof rank === 'number' || CHAIN_RANKS.includes(rank);
 const SUIT_ORDER = ['tide', 'lamp', 'reed', 'shell'];
@@ -132,6 +142,11 @@ const rankName = (rank) => nameSet().ranks[rank];
 const term = (key) => nameSet().terms[key];
 const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
 const fillNames = (text) => text.replace(/\{([a-z]+)\}/g, (_, rank) => rankName(rank));
+// 札の説明。追加の札は、最後の1枚では効果が出ないことも伝える
+const rankHelp = (rank) => {
+  const help = fillNames(RANKS[rank].help);
+  return EXTRA_RANKS.includes(rank) ? `${help} As your last card, you simply go out.` : help;
+};
 
 // ---- 札の描画 ----
 
@@ -472,6 +487,12 @@ function renderOpponents() {
     for (let i = 0; i < Math.min(player.handCount, 16); i++) backs.append(el('i'));
     node.append(head, stats, backs);
     if (conditions) node.append(el('div', 'seat-state', conditions));
+    if (player.revealedHand) {
+      const shown = el('div', 'revealed-hand');
+      shown.setAttribute('aria-label', `${seat.name}'s revealed hand`);
+      for (const card of sortedHand(player.revealedHand)) shown.append(cardElement(card));
+      node.append(shown);
+    }
     if (index === next) node.append(el('span', 'next-mark', 'Next'));
     box.append(node);
   }
@@ -481,6 +502,7 @@ function seatConditions(player) {
   const parts = [];
   if (player.stranded > 0) parts.push(`${rankName('strand')}: ${player.stranded} left`);
   if (player.resting > 0) parts.push('Sits out next');
+  if (player.revealedHand) parts.push('Hand revealed');
   return parts.join(', ');
 }
 
@@ -511,6 +533,14 @@ function renderCenter(previous) {
   const pending = $('pending');
   pending.hidden = game.pendingDraw === 0;
   pending.textContent = `${capitalize(term('attack'))}: draw ${game.pendingDraw}`;
+
+  const effects = [];
+  if (game.stakes > 1) effects.push(`${rankName('hightide')}: points x${game.stakes}`);
+  if (game.keg) effects.push(`${rankName('keg')}: ${game.keg.turns} left, draw ${game.keg.draw}`);
+  if (game.blockadeSeat !== null) effects.push(`${rankName('blockade')}: numbers only`);
+  const effectBox = $('tableEffects');
+  effectBox.replaceChildren(...effects.map((text) => el('span', '', text)));
+  effectBox.hidden = effects.length === 0;
 }
 
 function renderMe() {
@@ -718,6 +748,7 @@ function commitPlay() {
     skip: false,
     reverse: false,
     escortId: null,
+    give: [],
   };
   if (optionNeeds().none) sendOptions();
   else {
@@ -738,22 +769,24 @@ function optionNeeds() {
   const asSuits = phantom && as ? game.phantomOptions.find((o) => o.rank === as.rank)?.suits ?? null : null;
 
   let suits = null;
-  if (SUIT_CHOOSING.includes(effect)) suits = game.suits;
+  if (SUIT_CHOOSING_RANKS.includes(effect)) suits = game.suits;
   else if (effect === 'crosscurrent' && rank !== 'mirage') suits = first.suits ?? game.suits;
 
-  const target = effect === 'tempest' || effect === 'strand';
+  const target = TARGETING_RANKS.includes(effect);
+  const give = effect === 'offload' ? Math.min(OFFLOAD_COUNT, game.hand.length - 1) : 0;
   const flow = effect === 'tempest' || effect === 'crosscurrent';
   const escort = effect === 'pilot' && game.hand.some((c) => c.id !== first.id && isChainable(c.rank));
   const none = !phantom && !suits && !target && !flow && !escort;
-  return { phantom, rank, effect, asSuits, suits, target, flow, escort, none };
+  return { phantom, rank, effect, asSuits, suits, target, flow, escort, give, none };
 }
 
 function optionsComplete(needs) {
-  const { as, suit, target } = app.options;
+  const { as, suit, target, give } = app.options;
   if (needs.phantom && !as) return false;
   if (needs.asSuits && !as.suit) return false;
   if (needs.suits && !suit) return false;
   if (needs.target && target === null) return false;
+  if (give.length !== needs.give) return false;
   return true;
 }
 
@@ -761,7 +794,7 @@ function sendOptions() {
   const o = app.options;
   const cardIds = o.escortId === null ? o.cardIds : [o.first.id, o.escortId];
   send({
-    t: 'play', cardIds, suit: o.suit, as: o.as, target: o.target, skip: o.skip, reverse: o.reverse,
+    t: 'play', cardIds, suit: o.suit, as: o.as, target: o.target, skip: o.skip, reverse: o.reverse, give: o.give,
   });
   app.options = null;
   app.selection = [];
@@ -820,10 +853,11 @@ function renderOptions() {
         o.skip = false;
         o.reverse = false;
         o.escortId = null;
+        o.give = [];
       })));
     }
     body.append(optionSection('Which card should it become?', row));
-    if (o.as) body.append(el('p', '', fillNames(RANKS[o.as.rank].help)));
+    if (o.as) body.append(el('p', '', rankHelp(o.as.rank)));
   }
   if (needs.asSuits) {
     const row = el('div', 'opt-row');
@@ -884,6 +918,20 @@ function renderOptions() {
     }
     body.append(optionSection('Bring a card', box));
   }
+  if (needs.give > 0) {
+    const box = el('div', 'escorts');
+    for (const card of sortedHand(game.hand)) {
+      if (card.id === o.first.id) continue;
+      const node = cardElement(card, 'button');
+      node.setAttribute('aria-pressed', String(o.give.includes(card.id)));
+      node.addEventListener('click', () => refresh(() => {
+        if (o.give.includes(card.id)) o.give = o.give.filter((id) => id !== card.id);
+        else o.give = [...o.give, card.id].slice(-needs.give);
+      }));
+      box.append(node);
+    }
+    body.append(optionSection(`Cards to give (${o.give.length} of ${needs.give})`, box));
+  }
 
   const onlySuit = needs.suits && !needs.phantom && !needs.target && !needs.flow && !needs.escort;
   const confirm = $('optionsConfirm');
@@ -933,6 +981,21 @@ function eventText(event) {
     case 'reverse': return 'The turn order reversed.';
     case 'cancel': return `The ${term('attack')} of ${cardCount(event.amount)} was stopped.`;
     case 'reshuffle': return 'The discard pile was reshuffled into the deck.';
+    case 'stakes': return `Points this round are now x${event.stakes}.`;
+    case 'swap': return `${who} swapped hands with ${seatObject(event.target)}.`;
+    case 'jettison': return `${who} dumped ${cardCount(event.count)} of ${suitName(event.suit)}.`;
+    case 'harpoon': return `${rankName('harpoon')} aimed at ${event.seats.map(seatObject).join(' and ')}: draw ${event.amount}.`;
+    case 'blockade': return `Only number cards until ${event.seat === app.game?.you ? 'your' : `${who}'s`} next turn.`;
+    case 'keg': return `${rankName('keg')}: countdown ${event.turns}, draw ${event.draw}.`;
+    case 'explode': return `${rankName('keg')} went off on ${seatObject(event.seat)}: draw ${event.amount}.`;
+    case 'give': return `${who} gave ${seatObject(event.target)} ${cardCount(event.count)}.`;
+    case 'reckoning':
+      if (!event.card) return 'There was no card to flip.';
+      return `${who} named ${suitName(event.suit)} and flipped ${cardName(event.card)}: ${event.hit ? 'a hit!' : 'a miss.'}`;
+    case 'reveal': return `${event.seat === app.game?.you ? 'Your' : `${who}'s`} hand is revealed.`;
+    case 'tax':
+      if (event.from === null) return `${who} took no points: nobody scored higher.`;
+      return `${who} took ${event.amount} points from ${seatObject(event.from)}.`;
     case 'roundEnd':
       if (event.stalled) return `The turn limit was reached. ${who} had the fewest cards and took the round.`;
       return `${who} went out and scored ${event.points} points.`;
@@ -1040,9 +1103,10 @@ function renderResult() {
   $('resultTitle').textContent = title;
   const stalled = result.stalled ? 'The turn limit was reached, so the fewest cards took the round. ' : '';
   const bonus = result.bonus ? ` Chain finish bonus: +${result.bonus}.` : '';
+  const stakes = result.stakes > 1 ? ` Points were x${result.stakes}.` : '';
   const fell = result.gameOver && result.scores.some((score) => score <= -game.target)
     ? ` A score fell to -${game.target}, so the highest score wins.` : '';
-  $('resultDetail').textContent = `${stalled}+${result.points} points for ${seatObject(result.winner)}.${bonus}${fell}`;
+  $('resultDetail').textContent = `${stalled}+${result.points} points for ${seatObject(result.winner)}.${bonus}${stakes}${fell}`;
 
   const rows = $('resultRows');
   rows.replaceChildren();
@@ -1151,7 +1215,7 @@ function renderRules() {
   $('rulesScoring').textContent = scoringText(ruleset);
   const rules = $('rulesCards');
   rules.replaceChildren();
-  for (const [rank, info] of Object.entries(RANKS)) {
+  for (const rank of Object.keys(RANKS)) {
     if (!isRankInDeck(ruleset, rank)) continue;
     const li = el('li');
     const wild = WILD_RANKS.includes(rank);
@@ -1160,7 +1224,7 @@ function renderRules() {
       : { suit: wild ? null : 'tide', rank };
     li.append(cardElement(sample));
     const text = el('div');
-    text.append(el('b', '', rankName(rank)), el('span', 'rule-points', `${ruleset.scoring.values[rank]} pts`), el('div', '', fillNames(info.help)));
+    text.append(el('b', '', rankName(rank)), el('span', 'rule-points', `${ruleset.scoring.values[rank]} pts`), el('div', '', rankHelp(rank)));
     li.append(text);
     rules.append(li);
   }
@@ -1235,6 +1299,15 @@ const themeEditor = createThemeEditor({
   dialog: $('themeDialog'),
   store: themeStore,
   previewCards,
+  // 編集中のカード名で説明する
+  describeRank(rank, design) {
+    app.previewNames = resolveNames(design);
+    try {
+      return rankHelp(rank);
+    } finally {
+      app.previewNames = null;
+    }
+  },
   onSaved(theme, persisted) {
     selectTheme(theme.id);
     if (!persisted) setNotice("This browser couldn't save the theme. It lasts until you close the page.");

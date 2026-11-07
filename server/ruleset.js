@@ -4,14 +4,27 @@ export const NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8];
 // 色のある効果札
 export const ACTIONS = ['calm', 'turnback', 'surge', 'pilot'];
 // 色を持たず、場の色に関係なく扱う札
-export const WILDS = [
+const BASE_WILDS = [
   'compass', 'maelstrom', 'mirage', 'breakwater', 'tailwind',
   'bore', 'tempest', 'strand', 'mooring', 'rebound', 'phantom', 'spirit',
 ];
+// 追加の札。既定ではオフで、テーマで選んだときだけ山札に入る
+export const EXTRA_RANKS = [
+  'hightide', 'undertow', 'jettison', 'harpoon', 'blockade',
+  'keg', 'offload', 'reckoning', 'spyglass', 'harbortax',
+];
+export const WILDS = [...BASE_WILDS, ...EXTRA_RANKS];
 export const SPECIAL_RANKS = [...ACTIONS, 'crosscurrent', ...WILDS];
 // 色数を指定できる札(数字札を除く)
 export const COLORED_RANKS = [...ACTIONS, 'crosscurrent'];
 const CHAINABLE_ACTIONS = ['calm', 'turnback', 'surge'];
+// 出すときに次の色を選ぶ札
+export const SUIT_CHOOSING_RANKS = [
+  'compass', 'maelstrom', 'breakwater', 'tailwind', 'bore', 'tempest',
+  'hightide', 'undertow', 'jettison', 'harpoon', 'blockade', 'keg', 'reckoning', 'spyglass', 'harbortax',
+];
+// 出すときに相手を選ぶ札
+export const TARGETING_RANKS = ['tempest', 'strand', 'undertow', 'offload', 'spyglass'];
 
 export const LIMITS = {
   colors: { min: 1, max: SUITS.length },
@@ -37,6 +50,7 @@ function deepFreeze(value) {
 const special = (copies, colors) => (colors === undefined
   ? { enabled: true, copies }
   : { enabled: true, colors, copies });
+const extra = (copies) => ({ enabled: false, copies });
 
 export const DEFAULT_RULESET = deepFreeze({
   scoring: {
@@ -62,6 +76,16 @@ export const DEFAULT_RULESET = deepFreeze({
       rebound: 30,
       phantom: 50,
       spirit: 0,
+      hightide: 20,
+      undertow: 40,
+      jettison: 40,
+      harpoon: 30,
+      blockade: 30,
+      keg: 30,
+      offload: 30,
+      reckoning: 20,
+      spyglass: 20,
+      harbortax: 30,
     },
   },
   cards: {
@@ -87,6 +111,16 @@ export const DEFAULT_RULESET = deepFreeze({
     rebound: special(2),
     phantom: special(2),
     spirit: special(2),
+    hightide: extra(2),
+    undertow: extra(2),
+    jettison: extra(2),
+    harpoon: extra(3),
+    blockade: extra(2),
+    keg: extra(2),
+    offload: extra(3),
+    reckoning: extra(3),
+    spyglass: extra(2),
+    harbortax: extra(2),
   },
 });
 
@@ -166,6 +200,8 @@ export function deckSuits(ruleset) {
   return SUITS.filter((suit) => used.has(suit));
 }
 
+const EXTRA_CARD_DEFAULTS = Object.fromEntries(EXTRA_RANKS.map((rank) => [rank, DEFAULT_RULESET.cards[rank]]));
+const EXTRA_VALUE_DEFAULTS = Object.fromEntries(EXTRA_RANKS.map((rank) => [rank, DEFAULT_RULESET.scoring.values[rank]]));
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const inRange = (value, { min, max }) => Number.isInteger(value) && value >= min && value <= max;
 const isMultiplier = (value, { min, max }) => typeof value === 'number'
@@ -180,10 +216,12 @@ export function validateRuleset(raw) {
     || !isObject(raw.cards.numbers.copies)) {
     return incomplete;
   }
-  if (SPECIAL_RANKS.some((rank) => !isObject(raw.cards[rank]))) return incomplete;
+  // 追加の札がない保存データは、それらをオフにしたものとして読む
+  const cards = { ...EXTRA_CARD_DEFAULTS, ...raw.cards };
+  const scoring = { ...raw.scoring, values: { ...EXTRA_VALUE_DEFAULTS, ...raw.scoring.values } };
+  if (SPECIAL_RANKS.some((rank) => !isObject(cards[rank]))) return incomplete;
 
   const errors = [];
-  const { scoring, cards } = raw;
   if (!inRange(scoring.target, LIMITS.target)) {
     errors.push({ message: `Points to win must be a whole number from ${LIMITS.target.min} to ${LIMITS.target.max}.` });
   }

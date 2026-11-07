@@ -448,6 +448,12 @@ button.card.wild:hover:not(:disabled) { background: var(--sumi); }
 .seat-head b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; }
 .seat-head .tag { flex: none; font-size: 12px; color: var(--mist); }
 .seat-state { font-size: 12px; line-height: 1.4; color: var(--shell-glow); }
+.revealed-hand { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 4px; --card-w: 26px; --card-h: 36px; }
+.revealed-hand .card { box-shadow: none; }
+.revealed-hand .pip { font-size: 13px; left: 3px; }
+.revealed-hand .pip-suit, .revealed-hand .label { display: none; }
+.revealed-hand > .card > svg { top: 62%; width: 70%; height: 50%; }
+.revealed-hand .pip-icon { top: 2px; left: 2px; width: 8px; height: 8px; }
 .seat-stats { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; color: var(--mist); }
 .seat-stats .count { font: 400 22px/1.2 var(--serif); color: var(--moon); }
 .seat-stats .count .unit { font: 500 12px/1 var(--gothic); color: var(--mist); }
@@ -549,6 +555,28 @@ button.card.wild:hover:not(:disabled) { background: var(--sumi); }
   color: #fff;
   font: 400 20px/1.5 var(--serif);
   white-space: nowrap;
+  border-radius: 3px;
+}
+/* 場に残っている効果 */
+.table-effects {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  width: max-content;
+  max-width: 96%;
+}
+.table-effects span {
+  padding: 1px 8px;
+  background: rgb(var(--panel-rgb) / .92);
+  color: var(--moon);
+  font-size: 12px;
+  line-height: 1.5;
   border-radius: 3px;
 }
 
@@ -737,6 +765,7 @@ dialog .notice-quiet { color: var(--sumi-soft); }
 .options .escorts { display: flex; flex-wrap: wrap; gap: 6px; --card-w: 46px; --card-h: 66px; }
 .options .escorts .card { min-height: 0; border-color: var(--washi-edge); background: #fbf7ea; }
 .options .escorts .card[aria-pressed="true"] { outline: 3px solid var(--sumi); outline-offset: 1px; }
+.options .escorts .card.wild { border-color: #000; background: var(--sumi); }
 .options .escorts .none { min-height: 66px; padding: 4px 10px; }
 .options .escorts .none[aria-pressed="true"] { background: var(--sumi); color: var(--washi); }
 .options .check { display: flex; align-items: center; gap: 8px; min-height: 40px; }
@@ -774,9 +803,18 @@ dialog .notice-quiet { color: var(--sumi-soft); }
 .number-head { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 8px; align-items: end; margin-bottom: 6px; }
 .number-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .rank-rows { display: grid; gap: 4px; margin-top: 8px; }
-.rank-row { display: grid; grid-template-columns: minmax(0, 1fr) 54px 54px 62px; gap: 6px; align-items: center; }
+.rank-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 54px 54px 62px; gap: 6px; align-items: center; }
+/* 狭い画面では、機能とカード名を上の段に、枚数・色数・点数を下の段に並べる */
+@media (max-width: 560px) {
+  .rank-rows { gap: 0; }
+  .rank-row { grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 6px 0; border-bottom: 1px solid var(--washi-edge); }
+  .rank-row > :nth-child(-n+2) { grid-column: span 3; }
+  .rank-row > :nth-child(n+3) { grid-column: span 2; }
+}
 .rank-row.is-off .rank-toggle span { color: var(--sumi-soft); text-decoration: line-through; }
 .rank-head { font-size: 13px; color: var(--sumi-soft); }
+.rank-group { margin: 12px 0 0; font: 700 15px/1.4 var(--gothic); }
+.rank-help { margin: 0 0 6px; font-size: 13px; line-height: 1.45; color: var(--sumi-soft); }
 .rank-toggle { display: flex; align-items: center; gap: 6px; min-height: 40px; min-width: 0; overflow-wrap: anywhere; line-height: 1.2; }
 .rank-toggle input { flex: none; width: 20px; height: 20px; accent-color: var(--sumi); }
 .rank-na { text-align: center; color: var(--sumi-soft); }

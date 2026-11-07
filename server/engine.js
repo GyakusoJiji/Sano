@@ -2,7 +2,8 @@
 // ネットワークや時間に依存しない純粋なロジックだけを置き、サーバーとテストの両方から使う。
 import { randomInt as cryptoRandomInt } from './random.js';
 import {
-  ACTIONS, buildDeck, deckSuits, DEFAULT_RULESET, isRankInDeck, NUMBERS, suitsOfRank, SUITS, WILDS,
+  ACTIONS, buildDeck, deckSuits, DEFAULT_RULESET, EXTRA_RANKS, isRankInDeck, NUMBERS, suitsOfRank,
+  SUIT_CHOOSING_RANKS, SUITS, TARGETING_RANKS, WILDS,
 } from './ruleset.js';
 
 export {
@@ -18,17 +19,29 @@ export const MAX_TURNS_PER_ROUND = 1000;
 const STACKING_ATTACKS = { surge: 2, maelstrom: 4 };
 const BORE_DRAW = 3;
 const TEMPEST_DRAW = 5;
+export const MAX_STAKES = 8;
+const HARPOON_DRAW = 3;
+export const KEG_TURNS = 3;
+const KEG_DRAW = 5;
+const KEG_EXTRA_DRAW = 3;
+const OFFLOAD_COUNT = 2;
+const RECKONING_DRAW = 2;
+export const TAX_POINTS = 20;
 
-const SUIT_CHOOSING = new Set(['compass', 'maelstrom', 'breakwater', 'tailwind', 'bore', 'tempest']);
-const TARGETING = new Set(['tempest', 'strand']);
+const SUIT_CHOOSING = new Set(SUIT_CHOOSING_RANKS);
+const TARGETING = new Set(TARGETING_RANKS);
+// 追加の札は、最後の1枚として出すと先に上がりが成立し、効果は発動しない
+const NO_EFFECT_ON_FINISH = new Set(EXTRA_RANKS);
 const DEFENSES = new Set(['breakwater', 'mooring', 'rebound']);
 const ATTACK_ONLY = new Set(['mooring', 'rebound']);
+// 出しても場の色を変えない札
+const KEEPS_SUIT = new Set([...ATTACK_ONLY, 'offload']);
 const SUITED_RANKS = new Set(ACTIONS);
 const CHAINABLE_ACTIONS = new Set(['calm', 'turnback', 'surge']);
 // 幻灯が化けられる札(数字札と、自分自身・船霊を除くすべて)
 export const PHANTOM_RANKS = [
   'calm', 'turnback', 'surge', 'pilot', 'crosscurrent', 'compass', 'maelstrom', 'mirage',
-  'breakwater', 'tailwind', 'bore', 'tempest', 'strand', 'mooring', 'rebound',
+  'breakwater', 'tailwind', 'bore', 'tempest', 'strand', 'mooring', 'rebound', ...EXTRA_RANKS,
 ];
 
 export class RuleError extends Error {
@@ -95,6 +108,18 @@ export function createGame({
   return { state, events };
 }
 
+// 追加の札がラウンド中に持つ状態。追加前の保存データを戻すときにも使う
+export function freshExtraEffects(playerCount) {
+  return {
+    stakes: 1, // 得点の倍率
+    keg: null, // 場の時限爆弾 { turns, draw, owner }
+    blockadeSeat: null, // 数字札限定を出した人。この人の番が来るまで他の人は数字札だけ
+    revealed: new Array(playerCount).fill(false), // 手札を全員に公開している席
+    harpoonQueue: [], // 手札の少ない人への攻撃を、次に受ける席
+    harpoonOrigin: null, // その攻撃を出した人。全員が応じたらこの人の次へ進む
+  };
+}
+
 export function startRound(state) {
   state.round += 1;
   state.deck = shuffle(buildDeck(state.ruleset), state.randInt);
@@ -125,6 +150,7 @@ export function startRound(state) {
   state.resting = new Array(state.playerCount).fill(0);
   state.stranded = new Array(state.playerCount).fill(0);
   state.traps = Array.from({ length: state.playerCount }, () => []);
+  Object.assign(state, freshExtraEffects(state.playerCount));
   state.turnCount = 0;
   state.result = null;
   state.phase = 'playing';
@@ -149,6 +175,9 @@ function matches(state, card) {
 
 export function isPlayable(state, card) {
   const { rank } = card;
+  // 数字札限定の間は数字札だけ。ただし攻撃を受けたときの応答はできる
+  if (state.blockadeSeat !== null && state.current !== state.blockadeSeat
+    && state.pendingDraw === 0 && !isNumber(rank)) return false;
   if (rank === 'spirit') return state.hands[state.current].length === 1;
   if (rank === 'phantom') return phantomOptions(state).length > 0;
   if (state.pendingDraw > 0) {
@@ -189,21 +218,32 @@ export function legalCardIds(state, seat) {
   return hand.filter((c) => isPlayable(state, c)).map((c) => c.id);
 }
 
+// 山札の一番上を取る。山札が尽きたら捨て札を切り直し、それでもなければ null を返す
+function takeTop(state, events) {
+  if (state.deck.length === 0) {
+    if (state.discard.length <= 1) return null;
+    const top = state.discard.pop();
+    state.deck = shuffle(state.discard, state.randInt);
+    state.discard = [top];
+    events.push({ type: 'reshuffle' });
+  }
+  return state.deck.pop();
+}
+
 function drawCards(state, seat, count, events) {
   const drawn = [];
   for (let i = 0; i < count; i++) {
-    if (state.deck.length === 0) {
-      if (state.discard.length <= 1) break;
-      const top = state.discard.pop();
-      state.deck = shuffle(state.discard, state.randInt);
-      state.discard = [top];
-      events.push({ type: 'reshuffle' });
-    }
-    const card = state.deck.pop();
+    const card = takeTop(state, events);
+    if (!card) break;
     state.hands[seat].push(card);
     drawn.push(card);
   }
   return drawn;
+}
+
+// 場の一番上を変えずに捨て札へ入れる
+function buryInDiscard(state, cards) {
+  state.discard.splice(state.discard.length - 1, 0, ...cards);
 }
 
 function nextSeat(state, step = 1) {
@@ -217,13 +257,36 @@ function clearAttack(state) {
   state.restOnDraw = false;
 }
 
+function liftBlockade(state) {
+  if (state.blockadeSeat === state.current) state.blockadeSeat = null;
+}
+
+// 番が終わるたびにカウンターを減らし、0になったら番が回ってきた人を攻撃する
+function tickKeg(state, events) {
+  if (!state.keg) return;
+  state.keg.turns -= 1;
+  if (state.keg.turns > 0) return;
+  const { draw, owner } = state.keg;
+  state.keg = null;
+  if (state.pendingDraw === 0) {
+    state.pendingStackable = false;
+    // 自分が置いた札に当たったときは返す相手がいない
+    state.attacker = owner === state.current ? null : owner;
+  }
+  state.pendingDraw += draw;
+  events.push({ type: 'explode', seat: state.current, amount: draw });
+}
+
 function endTurn(state, step, events) {
   state.drawnCardId = null;
   state.bonusPlay = false;
+  state.revealed[state.current] = false;
   state.current = nextSeat(state, step + state.extraStep);
   state.extraStep = 0;
   state.turnCount += 1;
+  liftBlockade(state);
   settleArrival(state, events);
+  tickKeg(state, events);
   if (state.phase === 'playing' && state.turnCount >= MAX_TURNS_PER_ROUND) {
     let fewest = 0;
     state.hands.forEach((hand, seat) => {
@@ -253,22 +316,24 @@ function settleArrival(state, events) {
     } else {
       return;
     }
+    state.revealed[seat] = false;
     state.current = nextSeat(state);
     state.turnCount += 1;
+    liftBlockade(state);
   }
 }
 
 function finishRound(state, winner, bonus, events, stalled = false) {
   const { scoring } = state.ruleset;
   const values = state.hands.map((hand, seat) => (seat === winner ? 0 : handValue(hand, scoring.values)));
-  const points = Math.round(values.reduce((a, b) => a + b, 0) * scoring.winMultiplier) + bonus;
+  const { stakes } = state;
+  const points = (Math.round(values.reduce((a, b) => a + b, 0) * scoring.winMultiplier) + bonus) * stakes;
   // 上がれなかった人は自分の残り札に応じて減点する(得点はマイナスにもなる)
-  const penalties = values.map((value) => Math.round(value * scoring.penaltyMultiplier));
+  const penalties = values.map((value) => Math.round(value * scoring.penaltyMultiplier) * stakes);
   penalties.forEach((penalty, seat) => { state.scores[seat] -= penalty; });
   state.scores[winner] += points;
   // 減点が加点より大きいと誰も終了点数に届かないので、同じ点数だけ下回った人が出ても終わる
-  const gameOver = state.scores[winner] >= state.target
-    || state.scores.some((score) => score <= -state.target);
+  const gameOver = state.scores.some((score) => score >= state.target || score <= -state.target);
   // 対局の勝者は最高得点の人。同点なら、このラウンドで上がった人を優先する
   const top = Math.max(...state.scores);
   const gameWinner = state.scores[winner] === top ? winner : state.scores.indexOf(top);
@@ -278,10 +343,12 @@ function finishRound(state, winner, bonus, events, stalled = false) {
   state.interruptSeat = null;
   state.extraStep = 0;
   clearAttack(state);
+  Object.assign(state, freshExtraEffects(state.playerCount));
   state.result = {
     winner,
     points,
     bonus,
+    stakes,
     values,
     penalties,
     stalled,
@@ -298,6 +365,40 @@ function finishRound(state, winner, bonus, events, stalled = false) {
 function assertTurn(state, seat) {
   if (state.phase !== 'playing') throw new RuleError('bad_phase', "Cards can't be played right now.");
   if (state.current !== seat) throw new RuleError('not_your_turn', "It's not your turn yet.");
+}
+
+// 渡す札を手札から取り出す。出す札は渡せず、手札が足りなければ持っている分だけ渡す
+function resolveGifts(hand, cards, give) {
+  const count = Math.min(OFFLOAD_COUNT, hand.length - cards.length);
+  if (!Array.isArray(give) || give.length !== count || new Set(give).size !== count) {
+    throw new RuleError('need_give', `Choose ${count} ${count === 1 ? 'card' : 'cards'} to give.`);
+  }
+  return give.map((id) => {
+    const gift = hand.find((c) => c.id === id);
+    if (!gift || cards.includes(gift)) throw new RuleError('need_give', "That card can't be given.");
+    return gift;
+  });
+}
+
+// 複数の相手への攻撃を次の席へ進める。全員が応じたら出した人の次の席へ進む。途中でなければ false
+function continueHarpoon(state, events) {
+  if (state.harpoonOrigin === null) return false;
+  const next = state.harpoonQueue.shift();
+  state.drawnCardId = null;
+  state.bonusPlay = false;
+  if (next === undefined) {
+    state.current = state.harpoonOrigin;
+    state.harpoonOrigin = null;
+    endTurn(state, 1, events);
+    return true;
+  }
+  state.pendingDraw = HARPOON_DRAW;
+  state.pendingStackable = false;
+  state.attacker = state.harpoonOrigin;
+  state.current = next;
+  state.turnCount += 1;
+  events.push({ type: 'attack', amount: HARPOON_DRAW, seat: next });
+  return true;
 }
 
 // 実際に出す札として扱う内容を決める。幻灯は options.as で指定された札になる。
@@ -388,6 +489,8 @@ export function playCards(state, seat, cardIds, options = {}) {
     }
   }
 
+  const gifts = effect === 'offload' ? resolveGifts(hand, cards, options.give) : [];
+
   // ここから状態を変更する(検証はすべて済んでいる)
   for (const card of cards) hand.splice(hand.indexOf(card), 1);
   const events = [{
@@ -418,7 +521,7 @@ export function playCards(state, seat, cardIds, options = {}) {
   if (effect !== 'strand') {
     if (suitChoices) state.activeSuit = options.suit;
     else if (escort) state.activeSuit = escort.suit;
-    else if (played.rank !== 'mirage' && !ATTACK_ONLY.has(effect)) {
+    else if (played.rank !== 'mirage' && !KEEPS_SUIT.has(effect)) {
       state.activeSuit = first.rank === 'phantom' ? played.suit : last.suit;
     }
     state.activeRank = finalEffect;
@@ -431,6 +534,11 @@ export function playCards(state, seat, cardIds, options = {}) {
     list.push({ type: 'skip', seat: nextSeat(state, step) });
     step += 1;
   };
+
+  if (hand.length === 0 && NO_EFFECT_ON_FINISH.has(finalEffect)) {
+    finishRound(state, seat, 0, events);
+    return events;
+  }
 
   switch (finalEffect) {
     case 'calm':
@@ -486,6 +594,7 @@ export function playCards(state, seat, cardIds, options = {}) {
       if (state.pendingDraw > 0) {
         events.push({ type: 'cancel', amount: state.pendingDraw });
         clearAttack(state);
+        if (hand.length > 0 && continueHarpoon(state, events)) return events;
         if (state.interruptSeat !== null && hand.length > 0) {
           resumeInterrupt(state, events);
           return events;
@@ -494,12 +603,106 @@ export function playCards(state, seat, cardIds, options = {}) {
       break;
     case 'rebound':
       if (state.pendingDraw > 0) {
-        attackTarget = state.attacker;
+        attackTarget = state.attacker ?? nextSeat(state, step);
         state.attacker = seat;
         state.pendingStackable = false;
         events.push({ type: 'rebound', seat: attackTarget, amount: state.pendingDraw });
       }
       break;
+    case 'hightide':
+      state.stakes = Math.min(state.stakes * 2, MAX_STAKES);
+      events.push({ type: 'stakes', stakes: state.stakes });
+      break;
+    case 'undertow':
+      [state.hands[seat], state.hands[targetSeat]] = [state.hands[targetSeat], state.hands[seat]];
+      events.push({ type: 'swap', seat, target: targetSeat });
+      break;
+    case 'jettison': {
+      const dumped = hand.filter((c) => c.suit === options.suit);
+      for (const card of dumped) hand.splice(hand.indexOf(card), 1);
+      buryInDiscard(state, dumped);
+      events.push({ type: 'jettison', seat, suit: options.suit, count: dumped.length });
+      break;
+    }
+    case 'harpoon': {
+      const others = Array.from({ length: state.playerCount - 1 }, (_, i) => nextSeat(state, i + 1));
+      const fewest = Math.min(...others.map((s) => state.hands[s].length));
+      const victims = others.filter((s) => state.hands[s].length === fewest);
+      state.pendingDraw = HARPOON_DRAW;
+      state.pendingStackable = false;
+      state.attacker = seat;
+      state.harpoonOrigin = seat;
+      state.harpoonQueue = victims.slice(1);
+      [attackTarget] = victims;
+      events.push({ type: 'harpoon', seats: victims, amount: HARPOON_DRAW });
+      break;
+    }
+    case 'blockade':
+      state.blockadeSeat = seat;
+      events.push({ type: 'blockade', seat });
+      break;
+    case 'keg':
+      if (state.keg) {
+        state.keg.draw += KEG_EXTRA_DRAW;
+        state.keg.owner = seat;
+      } else {
+        state.keg = { turns: KEG_TURNS, draw: KEG_DRAW, owner: seat };
+      }
+      events.push({
+        type: 'keg', seat, turns: state.keg.turns, draw: state.keg.draw,
+      });
+      break;
+    case 'offload':
+      for (const gift of gifts) hand.splice(hand.indexOf(gift), 1);
+      state.hands[targetSeat].push(...gifts);
+      events.push({
+        type: 'give', seat, target: targetSeat, count: gifts.length,
+      });
+      break;
+    case 'reckoning': {
+      const flipped = takeTop(state, events);
+      const hit = Boolean(flipped)
+        && (flipped.suit === options.suit || (flipped.suits ?? []).includes(options.suit));
+      events.push({
+        type: 'reckoning', seat, suit: options.suit, card: flipped ? { ...flipped } : null, hit,
+      });
+      if (hit) {
+        buryInDiscard(state, [flipped]);
+        for (let i = 1; i < state.playerCount; i++) {
+          const other = nextSeat(state, i);
+          const drawn = drawCards(state, other, RECKONING_DRAW, events);
+          events.push({
+            type: 'draw', seat: other, count: drawn.length, forced: true,
+          });
+        }
+      } else if (flipped) {
+        hand.push(flipped);
+        const drawn = drawCards(state, seat, RECKONING_DRAW - 1, events);
+        events.push({
+          type: 'draw', seat, count: drawn.length + 1, forced: true,
+        });
+      }
+      break;
+    }
+    case 'spyglass':
+      state.revealed[targetSeat] = true;
+      events.push({ type: 'reveal', seat: targetSeat });
+      break;
+    case 'harbortax': {
+      const top = Math.max(...state.scores);
+      let from = null;
+      if (state.scores[seat] < top) {
+        for (let i = 1; i < state.playerCount && from === null; i++) {
+          if (state.scores[nextSeat(state, i)] === top) from = nextSeat(state, i);
+        }
+        state.scores[from] -= TAX_POINTS;
+        state.scores[seat] += TAX_POINTS;
+      }
+      events.push({
+        type: 'tax', seat, from, amount: from === null ? 0 : TAX_POINTS,
+      });
+      break;
+    }
     default:
   }
 
@@ -553,6 +756,7 @@ export function drawForTurn(state, seat) {
     events.push({ type: 'draw', seat, count: drawn.length, forced: true });
     if (state.restOnDraw) state.resting[seat] += 1;
     clearAttack(state);
+    if (continueHarpoon(state, events)) return events;
     if (state.interruptSeat !== null) resumeInterrupt(state, events);
     else endTurn(state, 1, events);
     return events;
@@ -592,6 +796,9 @@ export function viewFor(state, seat) {
     activeRank: state.activeRank,
     pendingDraw: state.pendingDraw,
     pendingStackable: state.pendingStackable,
+    stakes: state.stakes,
+    keg: state.keg ? { turns: state.keg.turns, draw: state.keg.draw } : null,
+    blockadeSeat: state.blockadeSeat,
     top: topCard(state) ?? null,
     deckCount: state.deck.length,
     players: state.hands.map((hand, i) => ({
@@ -599,6 +806,8 @@ export function viewFor(state, seat) {
       score: state.scores[i],
       resting: state.resting[i],
       stranded: state.stranded[i],
+      // 公開されている手札だけを送る
+      revealedHand: state.revealed[i] ? hand.map((c) => ({ ...c })) : null,
     })),
     hand: state.hands[seat].map((c) => ({ ...c })),
     legal: legalCardIds(state, seat),

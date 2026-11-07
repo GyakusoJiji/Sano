@@ -1,8 +1,8 @@
 // テーマの編集画面。下書きを編集し、検証結果を常に表示して、問題がなければ保存する。
 import {
-  COLORED_RANKS, LIMITS, NUMBERS, SPECIAL_RANKS, SUITS, validateRuleset,
+  COLORED_RANKS, EXTRA_RANKS, LIMITS, NUMBERS, SPECIAL_RANKS, SUITS, validateRuleset,
 } from './ruleset.js';
-import { LOOKS, NAME_SETS } from './themes.js';
+import { LOOKS, NAME_SETS, RANK_FUNCTIONS } from './themes.js';
 import {
   applyCardColors, lowContrastSuits, MAX_CARD_NAME, MAX_THEME_NAME, resolveNames, validateDesign,
 } from './theme-store.js';
@@ -69,7 +69,7 @@ function choiceButtons(legend, choices, current, onPick) {
 }
 
 export function createThemeEditor({
-  dialog, store, previewCards, onSaved, onDeleted,
+  dialog, store, previewCards, describeRank, onSaved, onDeleted,
 }) {
   const body = dialog.querySelector('[data-editor-body]');
   const summary = dialog.querySelector('[data-editor-summary]');
@@ -90,9 +90,8 @@ export function createThemeEditor({
   function checks() {
     const rules = validateRuleset(draft.ruleset);
     const design = validateDesign(draft.design);
-    const current = names();
     const errors = [
-      ...rules.errors.map((e) => (e.rank ? `${current.ranks[e.rank]}: ${e.message}` : e.message)),
+      ...rules.errors.map((e) => (e.rank ? `${RANK_FUNCTIONS[e.rank]}: ${e.message}` : e.message)),
       ...design.errors.map((e) => e.message),
     ];
     if (!draft.name.trim()) errors.push('Give the theme a name.');
@@ -189,10 +188,29 @@ export function createThemeEditor({
     return block;
   }
 
-  function rankRow(rank, current) {
+  // 今の名前を入れた入力欄。名称セットと同じ名前や空欄なら、自由編集の指定を持たない
+  function cardNameInput(group, key, label) {
+    const { design } = draft;
+    const base = NAME_SETS[design.names][group][key];
+    const input = el('input');
+    input.type = 'text';
+    input.maxLength = MAX_CARD_NAME * 2; // 超過は検証で伝える(黙って切らない)
+    input.placeholder = base;
+    input.value = design.nameOverrides[group][key] ?? base;
+    input.setAttribute('aria-label', `Card name for ${label}`);
+    input.addEventListener('input', () => {
+      const text = input.value.trim();
+      if (text && text !== base) design.nameOverrides[group][key] = input.value;
+      else delete design.nameOverrides[group][key];
+      refresh();
+    });
+    return input;
+  }
+
+  function rankRow(rank) {
     const spec = draft.ruleset.cards[rank];
     const { values } = draft.ruleset.scoring;
-    const name = current.ranks[rank];
+    const name = RANK_FUNCTIONS[rank];
     const row = el('div', 'rank-row');
     row.classList.toggle('is-off', !spec.enabled);
 
@@ -201,6 +219,8 @@ export function createThemeEditor({
     check.type = 'checkbox';
     check.checked = spec.enabled;
     toggle.append(check, el('span', '', name));
+    const cardName = cardNameInput('ranks', rank, name);
+    cardName.disabled = !spec.enabled;
 
     const copies = numberInput({
       value: spec.copies,
@@ -238,22 +258,25 @@ export function createThemeEditor({
     check.addEventListener('change', () => {
       spec.enabled = check.checked;
       row.classList.toggle('is-off', !spec.enabled);
-      for (const control of [copies, colors, points]) {
+      for (const control of [cardName, copies, colors, points]) {
         if (control.tagName !== 'SPAN') control.disabled = !spec.enabled;
       }
       refresh();
     });
-    row.append(toggle, copies, colors, points);
+    row.append(toggle, cardName, copies, colors, points);
     return row;
   }
 
   function cardsSection(current) {
     const head = el('div', 'rank-row rank-head');
-    head.append(el('span', '', 'Card'), el('span', '', 'Copies'), el('span', '', 'Colors'), el('span', '', 'Points'));
+    head.append(el('span', '', 'Function'), el('span', '', 'Card name'), el('span', '', 'Copies'), el('span', '', 'Colors'), el('span', '', 'Points'));
     const rows = el('div', 'rank-rows');
-    rows.append(head, ...SPECIAL_RANKS.map((rank) => rankRow(rank, current)));
+    rows.append(head, ...SPECIAL_RANKS.filter((rank) => !EXTRA_RANKS.includes(rank)).map(rankRow));
+    rows.append(el('h4', 'rank-group', 'Extra cards (off until you turn them on)'));
+    // 追加の札はルール説明に載らないので、ここで働きを説明する
+    for (const rank of EXTRA_RANKS) rows.append(rankRow(rank), el('p', 'rank-help', describeRank(rank, draft.design)));
     const order = SUITS.map((suit) => current.suits[suit]).join(', ');
-    const note = `Copies are per color (${current.ranks.crosscurrent}: per pair of colors). Colors are used in this order: ${order}.`;
+    const note = `Card names can have up to ${MAX_CARD_NAME} characters. Clear a box to go back to the chosen set of card names. Copies are per color (${RANK_FUNCTIONS.crosscurrent}: per pair of colors). Colors are used in this order: ${order}.`;
     return section('Cards', numbersBlock(), rows, el('p', 'editor-note', note));
   }
 
@@ -279,24 +302,8 @@ export function createThemeEditor({
       render();
     });
 
-    const nameInput = (group, key, placeholder) => {
-      const input = el('input');
-      input.type = 'text';
-      input.maxLength = MAX_CARD_NAME * 2; // 超過は検証で伝える(黙って切らない)
-      input.placeholder = placeholder;
-      input.value = design.nameOverrides[group][key] ?? '';
-      input.setAttribute('aria-label', `Name for ${placeholder}`);
-      input.addEventListener('input', () => {
-        if (input.value.trim()) design.nameOverrides[group][key] = input.value;
-        else delete design.nameOverrides[group][key];
-        refresh();
-      });
-      return input;
-    };
-    const base = NAME_SETS[design.names];
     const namesGrid = el('div', 'name-grid');
-    for (const suit of SUITS) namesGrid.append(nameInput('suits', suit, base.suits[suit]));
-    for (const rank of SPECIAL_RANKS) namesGrid.append(nameInput('ranks', rank, base.ranks[rank]));
+    for (const suit of SUITS) namesGrid.append(cardNameInput('suits', suit, NAME_SETS[design.names].suits[suit]));
 
     preview = el('div', 'style-preview');
     preview.setAttribute('aria-label', 'Sample cards');
@@ -313,8 +320,7 @@ export function createThemeEditor({
       el('h4', '', 'Card colors'),
       palette,
       resetColors,
-      el('h4', '', 'Your own names'),
-      el('p', 'editor-note', `Up to ${MAX_CARD_NAME} characters. Leave a box empty to keep the name shown in it.`),
+      el('h4', '', 'Color names'),
       namesGrid,
       preview,
     );

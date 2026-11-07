@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  DEFAULT_LOOK, DEFAULT_NAMES, LOOKS, NAME_SETS,
+  DEFAULT_LOOK, DEFAULT_NAMES, LOOKS, NAME_SETS, RANK_FUNCTIONS,
 } from '../public/themes.js';
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
@@ -11,6 +11,8 @@ const SUITS = ['tide', 'lamp', 'reed', 'shell'];
 const RANKS = [
   'calm', 'turnback', 'surge', 'pilot', 'crosscurrent', 'compass', 'tailwind', 'maelstrom', 'bore',
   'tempest', 'strand', 'mooring', 'breakwater', 'rebound', 'mirage', 'phantom', 'spirit',
+  'hightide', 'undertow', 'jettison', 'harpoon', 'blockade',
+  'keg', 'offload', 'reckoning', 'spyglass', 'harbortax',
 ];
 const TERMS = ['attack', 'stranded', 'freed'];
 const sorted = (list) => [...list].sort();
@@ -30,6 +32,15 @@ test('同じセットの中で名前が重ならず、札の幅に収まる長�
     const names = [...Object.values(set.suits), ...Object.values(set.ranks)];
     assert.equal(new Set(names).size, names.length, id);
     for (const name of names) assert.ok(name.length <= 10, `${id}: ${name}`);
+  }
+});
+
+test('編集画面の機能名は全ての特殊札にあり、重ならない', () => {
+  assert.deepEqual(sorted(Object.keys(RANK_FUNCTIONS)), sorted(RANKS));
+  const labels = Object.values(RANK_FUNCTIONS);
+  assert.equal(new Set(labels).size, labels.length);
+  for (const [rank, label] of [['calm', 'Skip'], ['maelstrom', 'Draw 4'], ['surge', 'Draw 2']]) {
+    assert.equal(RANK_FUNCTIONS[rank], label);
   }
 });
 

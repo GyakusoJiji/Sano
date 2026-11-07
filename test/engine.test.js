@@ -272,7 +272,8 @@ test('ビューに他人の手札と山札の中身は含まれない', () => {
   const { state } = createGame({ playerCount: 3, randInt: seededRandInt(5) });
   const view = viewFor(state, 0);
   assert.equal(view.hand.length, 7);
-  assert.deepEqual(Object.keys(view.players[1]).sort(), ['handCount', 'resting', 'score', 'stranded']);
+  assert.deepEqual(Object.keys(view.players[1]).sort(), ['handCount', 'resting', 'revealedHand', 'score', 'stranded']);
+  assert.equal(view.players[1].revealedHand, null);
   assert.equal('deck' in view, false);
   assert.equal('hands' in view, false);
   assert.equal(viewFor(state, (state.current + 1) % 3).legal.length, 0);

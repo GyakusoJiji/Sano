@@ -7,7 +7,7 @@ import {
 import { chooseMove } from '../server/ai.js';
 import { RoomManager } from '../server/room.js';
 import {
-  buildDeck, COLORED_RANKS, deckSuits, DEFAULT_RULESET, isDefaultRuleset, LIMITS, SIMPLE_RULESET,
+  buildDeck, COLORED_RANKS, deckSuits, DEFAULT_RULESET, EXTRA_RANKS, isDefaultRuleset, LIMITS, SIMPLE_RULESET,
   SPECIAL_RANKS, validateRuleset, WILDS,
 } from '../server/ruleset.js';
 
@@ -116,7 +116,7 @@ test('採用しない札は山札に入らず、オンに戻すと枚数が戻�
   const deck = buildDeck(off);
   assert.equal(deck.length, 64);
   assert.ok(deck.every((c) => typeof c.rank === 'number'));
-  for (const rank of SPECIAL_RANKS) off.cards[rank].enabled = true;
+  for (const rank of SPECIAL_RANKS) off.cards[rank].enabled = !EXTRA_RANKS.includes(rank);
   assert.deepEqual(buildDeck(off), legacyDeck());
 });
 
